@@ -1,3 +1,7 @@
+// Test-only temp-file cleanup; these tests are synchronous and never run on a
+// tokio worker, so blocking std::fs calls cannot stall the async runtime.
+#![allow(clippy::disallowed_methods)]
+
 /// Cover: program from_file using from_local_file
 #[test]
 fn test_program_from_local_file_not_found_2() {
