@@ -1,3 +1,7 @@
+// This integration test is synchronous (no tokio runtime) and writes a single
+// proof fixture to disk; blocking std::fs calls cannot stall an async worker.
+#![allow(clippy::disallowed_methods)]
+
 use aleo_rust_sdk::{
     AleoClient, ExecutionEngine, FixedStateRootQuery, consensus_version_to_varuna,
 };

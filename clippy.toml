@@ -1,0 +1,24 @@
+# Blocking primitives that must not appear in async code.
+#
+# This crate's async HTTP path uses reqwest; a blocking call on the runtime
+# stalls every task on that worker. The rules below cover primitives that have
+# no legitimate use in src/ and are cheap to enforce at compile time.
+#
+# Deliberately NOT disallowed:
+#   - std::fs::read_to_string: `AleoProgram::from_local_file` is an intentional
+#     synchronous convenience API, documented as such.
+#   - ureq: required by the synchronous `QueryTrait::get_state_path_*` methods;
+#     see src/network/query.rs for the rationale.
+# Tests that create/remove temporary files may use the blocked fs methods via a
+# crate-level `#[allow(clippy::disallowed_methods)]` with a short rationale.
+
+disallowed-types = [
+    { path = "std::process::Command", reason = "use tokio::process::Command in async code; blocking child-process IO stalls the runtime" },
+]
+
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "use tokio::time::sleep in async code; blocking sleep stalls the runtime" },
+    { path = "std::net::TcpStream::connect", reason = "use tokio::net::TcpStream::connect in async code" },
+    { path = "std::fs::write", reason = "use tokio::fs::write in async code, or add a scoped allow for test fixtures" },
+    { path = "std::fs::remove_file", reason = "use tokio::fs::remove_file in async code, or add a scoped allow for test cleanup" },
+]

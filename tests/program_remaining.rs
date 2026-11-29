@@ -1,3 +1,7 @@
+// Test-only temp-file cleanup; these tests are synchronous and never run on a
+// tokio worker, so blocking std::fs calls cannot stall the async runtime.
+#![allow(clippy::disallowed_methods)]
+
 use aleo_rust_sdk::AleoProgram;
 use std::io::Write;
 
