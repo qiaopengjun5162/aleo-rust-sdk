@@ -518,6 +518,20 @@ pre-commit run --all-files
 
 > **历史：** v0.4.1 及更早版本的 `.pre-commit-config.yaml` 使用了 `language: rust`，导致所有钩子静默跳过（pre-commit 尝试从 crates.io 安装它们）。v0.5.0 切换为 `language: system` 并运行 `pre-commit install` 后修复。
 
+### 门禁之外
+
+有两层刻意不放进 `just gate`：
+
+- **变异测试**——`just mutants <path>` 用 [cargo-mutants](https://mutants.rs/)
+  对单个文件或模块做变异，走 `--in-place`（复用 `target/`；默认模式每个变异体
+  都要重建 snarkVM，在本项目不可用）。2026-11-29 实测：五个小模块的 40 个变异体
+  耗时 18 分钟，**0 missed**；全树 2197 个变异体约需 16 小时，所以不进 CI。
+- **实网契约**——19 条 `#[ignore]` 测试在夜间 `slow-tests.yml` 里跑，
+  那里会设置 `ALEO_REST_URL`。
+
+两项背后的实测数据，以及为什么行覆盖率不被当作正确性的证据，见
+[`docs/testing.md`](docs/testing.md)。
+
 ## 如何贡献
 
 欢迎贡献代码！请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 了解如何报告 Bug、建议功能或提交代码变更。

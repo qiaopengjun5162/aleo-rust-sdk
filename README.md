@@ -544,6 +544,21 @@ moment — three of them fire on `pre-push`/`commit-msg`, not `pre-commit`:
 
 > **History:** v0.4.1 and earlier had `language: rust` in `.pre-commit-config.yaml`, which caused all hooks to silently skip (pre-commit tried to install them as crates.io packages). This was fixed in v0.5.0 by switching to `language: system` and running `pre-commit install`.
 
+### Beyond the gates
+
+Two layers sit outside `just gate` on purpose:
+
+- **Mutation testing** — `just mutants <path>` runs [cargo-mutants](https://mutants.rs/)
+  against one file or module with `--in-place` (reuses `target/`; the default mode
+  rebuilds snarkVM per mutant and is unusable here). Measured 2026-11-29: 40
+  mutants over five small modules took 18 minutes and found **0 missed**; the
+  whole tree is 2197 mutants (~16 h), so it stays out of CI.
+- **Live network contracts** — the 19 `#[ignore]` tests run in the nightly
+  `slow-tests.yml` job, where `ALEO_REST_URL` is set.
+
+The numbers behind both, and why line coverage alone is not treated as evidence,
+are in [`docs/testing.md`](docs/testing.md).
+
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on reporting bugs, suggesting features, and submitting code changes.

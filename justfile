@@ -119,6 +119,15 @@ gate-cov:
     @just gate
     cargo llvm-cov --all-features --lcov --output-path lcov.info --fail-under-lines 87
 
+# `--in-place` matters: the default mode copies the tree to a temp directory and
+# rebuilds the whole snarkVM graph for every mutant (>10 min each). With
+# `--in-place` a 40-mutant batch over five small modules took 18 min and found
+# 0 missed. The whole src/ tree is 2197 mutants, about 16 h — hence no CI job.
+# `-- --lib` keeps the run to unit tests; the integration suite has a ~42 s test.
+# Run mutation testing on one file or module (slow; manual only)
+mutants path:
+    cargo mutants --file {{path}} --in-place --no-shuffle --timeout 300 --no-times -- --lib
+
 # ── Publish ─────────────────────────────────────────
 
 # Publish to crates.io (dry-run first)
