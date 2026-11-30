@@ -682,6 +682,37 @@ impl AleoHttpClient {
         Ok(Some(body))
     }
 
+    /// Turn a numeric mapping body into a value, or `None` for "no entry".
+    ///
+    /// Three shapes are legal: a bare `null`, `123456u64`, and the quoted
+    /// `"123456u64"`. The `u64` is stripped only as a suffix — an occurrence
+    /// inside the digits is not a delimiter.
+    ///
+    /// This is the **only** place that knows these shapes. Both
+    /// [`fetch_mapping_value_rest`](Self::fetch_mapping_value_rest) and
+    /// [`fetch_public_balance`](Self::fetch_public_balance) route through it.
+    /// Before it existed each kept its own copy and they drifted: one learned
+    /// that `200` with a bare `null` means "no entry" (measured 2026-11-22 on a
+    /// fresh address) and the other did not, so asking for a never-funded
+    /// address's balance returned a parse error instead of `0`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the body is neither `null` nor a `u64` literal. A body that
+    /// does not parse is **an error, never `Ok(None)`**: reporting "no entry"
+    /// for a value that exists is the one failure mode a balance query must not
+    /// have.
+    pub(crate) fn parse_mapping_u64(body: &str) -> Result<Option<u64>> {
+        let literal = body.trim().trim_matches('"');
+        if literal == "null" {
+            return Ok(None);
+        }
+        let digits = literal.strip_suffix("u64").unwrap_or(literal);
+        digits.parse::<u64>().map(Some).with_context(|| {
+            format!("expected a u64 literal or null, got {literal} — the response format changed")
+        })
+    }
+
     /// Query a numeric mapping value (`credits.aleo/account`).
     ///
     /// A key that exists answers with a JSON string holding an Aleo literal —
@@ -704,20 +735,8 @@ impl AleoHttpClient {
         let Some(text) = self.mapping_value_raw(program_id, mapping_name, key).await? else {
             return Ok(None);
         };
-        let body = text.trim();
-        // Measured 2026-11-22: a fresh address answers 200 with a bare `null`,
-        // not a 404. Both mean "this key has no entry".
-        if body == "null" {
-            return Ok(None);
-        }
-        let literal = body.trim_matches('"');
-        let digits = literal.strip_suffix("u64").unwrap_or(literal);
-        digits.parse::<u64>().map(Some).with_context(|| {
-            format!(
-                "GET {program_id}/mapping/{mapping_name}: expected a u64 literal or null, got {literal} \
-                 — the response format changed"
-            )
-        })
+        Self::parse_mapping_u64(&text)
+            .with_context(|| format!("GET {program_id}/mapping/{mapping_name}"))
     }
 
     /// Query a mapping value as its raw serialized string.
