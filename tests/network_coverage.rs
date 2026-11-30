@@ -480,6 +480,43 @@ async fn test_fetch_mapping_value_500_is_an_error_not_a_body() {
     );
 }
 
+/// A `200` with a 0-byte body is a failed read, not an empty mapping value.
+///
+/// The mapping route used to implement its own copy of the "read body, check
+/// status" rule and skipped the empty-body check that `get_text_checked` has,
+/// so this answered `Some("")` — a mapping value that never existed — and the
+/// balance parser then blamed the response format. Both reads now share one
+/// implementation.
+#[tokio::test]
+async fn test_fetch_mapping_value_empty_body_is_a_failed_read() {
+    let mock_server = MockServer::start().await;
+    let client = mock_client(&mock_server.uri());
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"/program/.+"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&mock_server)
+        .await;
+
+    let err = client
+        .fetch_mapping_value("credits.aleo", "account", "anykey")
+        .await
+        .expect_err("an empty body is not a mapping value");
+    assert!(
+        err.to_string().contains("0-byte"),
+        "the transport fault must be named: {err}"
+    );
+
+    let err = client
+        .fetch_public_balance("aleo1anyone")
+        .await
+        .expect_err("an empty body is not a zero balance");
+    assert!(
+        err.to_string().contains("0-byte"),
+        "a 0-byte body must not surface as a parse failure: {err}"
+    );
+}
+
 // ── fetch_records ─────────────────────────────────────────────────────
 
 #[tokio::test]
