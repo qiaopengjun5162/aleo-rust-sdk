@@ -661,17 +661,7 @@ impl ExecutionEngine {
             .context("Failed to generate fee proof")?;
 
         // Build execution_stacks for verification
-        let mut execution_stacks: IndexMap<ProgramID<TestnetV0>, Arc<Stack<TestnetV0>>> =
-            IndexMap::new();
-        let guard = self.process.lock();
-        for transition in execution.transitions() {
-            let pid = *transition.program_id();
-            if !execution_stacks.contains_key(&pid) {
-                let stack = guard.get_stack(pid).context("Missing stack for verification")?;
-                execution_stacks.insert(pid, stack.clone());
-            }
-        }
-        drop(guard);
+        let execution_stacks = collect_execution_stacks(&self.process, &execution)?;
 
         // Local verification with the same consensus_version the chain uses
         tracing::info!("Verifying proofs locally (consensus={consensus_version:?})...");
@@ -791,17 +781,7 @@ impl ExecutionEngine {
             .context("Failed to generate execution proof")?;
 
         // 2. Build execution_stacks for verification
-        let mut execution_stacks: IndexMap<ProgramID<TestnetV0>, Arc<Stack<TestnetV0>>> =
-            IndexMap::new();
-        let guard = self.process.lock();
-        for transition in execution.transitions() {
-            let pid = *transition.program_id();
-            if !execution_stacks.contains_key(&pid) {
-                let stack = guard.get_stack(pid).context("Missing stack for verification")?;
-                execution_stacks.insert(pid, stack.clone());
-            }
-        }
-        drop(guard);
+        let execution_stacks = collect_execution_stacks(&self.process, &execution)?;
 
         // 3. Local verification with the same consensus_version the chain uses
         Process::<TestnetV0>::verify_execution(
