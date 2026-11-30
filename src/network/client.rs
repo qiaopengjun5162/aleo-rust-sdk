@@ -179,7 +179,14 @@ fn build_http_client(
     all_proxy: Option<&str>,
     no_proxy: Option<reqwest::NoProxy>,
 ) -> Result<reqwest::Client> {
+    // Set here rather than per request so every consumer of the shared client
+    // gets it, including `ReqwestKeyTransport`, which downloads key bytes
+    // without building a header map of its own — and whose documented contract
+    // is that the client "sends the browser-like User-Agent some key hosts
+    // require". `AleoHttpClient` still sets it per request, because a caller
+    // may inject its own client through `with_http`.
     let mut builder = reqwest::Client::builder()
+        .user_agent(BROWSER_UA)
         .http1_only()
         .timeout(std::time::Duration::from_secs(120));
 
@@ -1023,6 +1030,32 @@ mod proxy_tests {
             let read = stream.read(&mut buffer).await.unwrap_or(0);
             Some(String::from_utf8_lossy(&buffer[..read]).trim().to_string())
         }
+
+        /// The whole request head (up to the blank line), or `None` on silence.
+        ///
+        /// One `read` is not enough: the head arrives in whatever chunks the
+        /// kernel feels like, and a header assertion that silently sees only
+        /// half the head would pass or fail by luck.
+        async fn head(self, wait: Duration) -> Option<String> {
+            use tokio::io::AsyncReadExt;
+            let accepted = tokio::time::timeout(wait, self.listener.accept()).await;
+            let Ok(Ok((mut stream, _))) = accepted else {
+                return None;
+            };
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 512];
+            while raw.len() < 4096 {
+                let read = stream.read(&mut chunk).await.unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..read]);
+                if raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Some(String::from_utf8_lossy(&raw).to_string())
+        }
     }
 
     #[test]
@@ -1076,6 +1109,32 @@ mod proxy_tests {
     fn an_unusable_proxy_url_does_not_stop_the_client() {
         let client = build_http_client(Some("not a url"), None, None, None);
         assert!(client.is_ok(), "a bad proxy URL must only cost that rule");
+    }
+
+    /// The shared client must carry the browser User-Agent by itself.
+    ///
+    /// `ReqwestKeyTransport` reuses this client and sets no headers of its own,
+    /// while its docs promise the UA "some key hosts require". Proving it here
+    /// keeps the promise and the behaviour in one place.
+    #[tokio::test]
+    async fn the_shared_client_sends_the_browser_user_agent() {
+        let stub = ProxyStub::bind().await;
+        let client = build_http_client(Some(&stub.url), None, None, None).expect("client builds");
+        let request = tokio::spawn(async move {
+            // `.invalid` never resolves, so the stub only sees what we routed.
+            let _ = client.get("http://aleo-ua-probe.invalid/v2").send().await;
+        });
+
+        let head = stub.head(Duration::from_secs(5)).await.expect("the proxy saw no connection");
+        request.abort();
+        let head = head.to_ascii_lowercase();
+        assert!(
+            head.contains(&format!(
+                "user-agent: {}",
+                crate::network::BROWSER_UA.to_ascii_lowercase()
+            )),
+            "the client itself must send the UA, got: {head:?}"
+        );
     }
 
     #[tokio::test]
