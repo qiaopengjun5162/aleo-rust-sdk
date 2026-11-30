@@ -399,6 +399,87 @@ async fn test_fetch_mapping_value_non_string_result() {
     assert_eq!(val, Some("42".to_string()));
 }
 
+/// Only `404` means "no entry". A `403` is a rejected read — a missing key at
+/// the edge, a WAF, an IP allowlist — and must surface as an error.
+///
+/// Reporting `None` here would become a zero balance in `fetch_public_balance`,
+/// i.e. a funded account that looks drained.
+#[tokio::test]
+async fn test_fetch_mapping_value_403_is_an_error_not_an_empty_mapping() {
+    let mock_server = MockServer::start().await;
+    let client = mock_client(&mock_server.uri());
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"/program/.+"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Forbidden"))
+        .mount(&mock_server)
+        .await;
+
+    let err = client
+        .fetch_mapping_value("credits.aleo", "account", "anykey")
+        .await
+        .expect_err("a 403 must not read as a missing key");
+    assert!(
+        err.to_string().contains("403"),
+        "error must name the status: {err}"
+    );
+
+    let err = client
+        .fetch_mapping_value_rest("credits.aleo", "account", "anykey")
+        .await
+        .expect_err("a 403 must not read as a missing key");
+    assert!(
+        err.to_string().contains("403"),
+        "error must name the status: {err}"
+    );
+}
+
+/// A `429` is back-pressure, not an empty mapping. Silently returning `None`
+/// would make a rate-limited read look like a zero balance.
+#[tokio::test]
+async fn test_fetch_mapping_value_429_is_an_error_not_an_empty_mapping() {
+    let mock_server = MockServer::start().await;
+    let client = mock_client(&mock_server.uri());
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"/program/.+"))
+        .respond_with(ResponseTemplate::new(429).set_body_string("Too Many Requests"))
+        .mount(&mock_server)
+        .await;
+
+    let err = client
+        .fetch_mapping_value_rest("credits.aleo", "account", "anykey")
+        .await
+        .expect_err("a 429 must not read as a missing key");
+    assert!(
+        err.to_string().contains("429"),
+        "error must name the status: {err}"
+    );
+}
+
+/// A `5xx` is a failed read, not a body. Returning `Some(...)` would hand a
+/// proxy's error page to callers as if it were a mapping value.
+#[tokio::test]
+async fn test_fetch_mapping_value_500_is_an_error_not_a_body() {
+    let mock_server = MockServer::start().await;
+    let client = mock_client(&mock_server.uri());
+
+    Mock::given(method("GET"))
+        .and(path_regex(r"/program/.+"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("<html>upstream down</html>"))
+        .mount(&mock_server)
+        .await;
+
+    let err = client
+        .fetch_mapping_value("credits.aleo", "account", "anykey")
+        .await
+        .expect_err("a 500 must not be returned as a mapping value");
+    assert!(
+        err.to_string().contains("500"),
+        "error must name the status: {err}"
+    );
+}
+
 // ── fetch_records ─────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -1939,6 +2020,32 @@ mod chain_reads {
             err.to_string().contains("is not a u64"),
             "expected a parse error, got: {err}"
         );
+    }
+
+    /// A rejected read is not a zero balance. `403` (missing key at the edge, a
+    /// WAF, an IP allowlist) and `429` (rate limiting) both used to fall into
+    /// the old "any 4xx means no entry" arm, so a funded account reported 0.
+    #[tokio::test]
+    async fn public_balance_does_not_read_a_rejected_request_as_zero() {
+        for status in [403_u16, 429, 500] {
+            let server = MockServer::start().await;
+            let client = mock_client(&server.uri());
+
+            Mock::given(method("GET"))
+                .and(path("/program/credits.aleo/mapping/account/aleo1blocked"))
+                .respond_with(ResponseTemplate::new(status).set_body_string("denied"))
+                .mount(&server)
+                .await;
+
+            let err = client
+                .fetch_public_balance("aleo1blocked")
+                .await
+                .expect_err("a rejected read must not report a zero balance");
+            assert!(
+                err.to_string().contains(&status.to_string()),
+                "error must name the status {status}: {err}"
+            );
+        }
     }
 
     /// A block hash on this route is a 400 in production

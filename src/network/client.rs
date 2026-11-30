@@ -634,11 +634,19 @@ impl AleoHttpClient {
 
     // ── On-chain state queries ──────────────────────────────────────────
 
-    /// GET a mapping entry and return the raw body, or `None` on 4xx.
+    /// GET a mapping entry and return the raw body, or `None` on `404`.
     ///
     /// A missing key can also arrive as `200` with a bare `null` body (measured
     /// 2026-11-22 for a fresh address); that is returned verbatim as
     /// `Some("null")` and interpreted by the typed helper below.
+    ///
+    /// Only `404` means "no entry". Every other non-2xx is a **failed read** and
+    /// is returned as an error, because `Ok(None)` from here becomes a zero
+    /// balance in [`fetch_public_balance`](Self::fetch_public_balance) and a
+    /// missing key in [`fetch_mapping_value_rest`](Self::fetch_mapping_value_rest).
+    /// A rejected request (`403` from a missing key or an edge WAF, `429` from
+    /// rate limiting, `5xx` from the node) must not impersonate an empty
+    /// mapping — that is how a funded account comes to look drained.
     ///
     /// Both public mapping helpers below resolve to the *same* REST route;
     /// the only difference between them is whether the body is parsed as a
@@ -654,11 +662,24 @@ impl AleoHttpClient {
             "{}/program/{program_id}/mapping/{mapping_name}/{key}",
             self.base_url
         );
-        let resp = self.inner.get(&url).headers(Self::headers()).send().await?;
-        if resp.status().is_client_error() {
-            return Ok(None); // 404 = no entry
+        let resp = self
+            .inner
+            .get(&url)
+            .headers(Self::headers())
+            .send()
+            .await
+            .with_context(|| format!("GET {url} failed"))?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
         }
-        Ok(Some(resp.text().await?))
+        let body = resp.text().await.with_context(|| {
+            format!("GET {url} -> {status}: the response body could not be read")
+        })?;
+        if !status.is_success() {
+            anyhow::bail!("GET {url} -> {status}: {}", crate::hosted::truncate(&body));
+        }
+        Ok(Some(body))
     }
 
     /// Query a numeric mapping value (`credits.aleo/account`).
