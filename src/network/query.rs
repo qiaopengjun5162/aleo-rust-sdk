@@ -12,8 +12,28 @@ use async_trait::async_trait;
 use snarkvm::ledger::query::QueryTrait;
 use snarkvm::prelude::{Field, Network, StatePath, TestnetV0};
 use std::str::FromStr;
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use super::BROWSER_UA;
+
+/// The agent every state-path fetch uses.
+///
+/// `ureq`'s default agent sets a connect timeout but leaves the **read**
+/// timeout unset, so a host that completes the TCP handshake and then goes
+/// silent holds the call open forever. That is bad on its own, and worse here:
+/// these fetches happen inside the async API, where a stuck call also pins a
+/// runtime worker.
+///
+/// One agent, not one per call, so the connection pool is reused across the
+/// several commitments a single proof touches.
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_write(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(60))
+        .build()
+});
 
 /// Blocking GET with the browser User-Agent, returning the raw body.
 ///
@@ -22,7 +42,8 @@ use super::BROWSER_UA;
 /// async context. Cloudflare rejects `ureq`'s default agent, hence the shared
 /// [`BROWSER_UA`].
 fn ureq_get_text(label: &str, url: &str) -> Result<String> {
-    let response = ureq::get(url)
+    let response = AGENT
+        .get(url)
         .set("User-Agent", BROWSER_UA)
         .set("Accept", "application/json")
         .call()
@@ -30,6 +51,25 @@ fn ureq_get_text(label: &str, url: &str) -> Result<String> {
     response
         .into_string()
         .map_err(|e| anyhow::anyhow!("Failed to read {label} response from {url}: {e}"))
+}
+
+/// Fetch off the async executor, falling back to a direct call outside one.
+///
+/// `QueryTrait`'s async methods are `?Send` and the prover calls them from an
+/// async context, so calling the blocking fetch inline would hold a runtime
+/// worker for the whole round trip — with several proofs in flight, the
+/// executor has no worker left to run anything else.
+///
+/// Outside a runtime there is nothing to yield to, so the call runs inline: a
+/// `spawn_blocking` there would panic, turning a network error into a crash.
+async fn ureq_get_text_off_thread(label: &'static str, url: String) -> Result<String> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle
+            .spawn_blocking(move || ureq_get_text(label, &url))
+            .await
+            .map_err(|error| anyhow::anyhow!("Provable {label} fetch task failed: {error}"))?,
+        Err(_) => ureq_get_text(label, &url),
+    }
 }
 
 /// Strip the surrounding quotes Provable puts around single-value responses.
@@ -179,6 +219,41 @@ impl ProvableQuery {
             last_state_root: std::sync::Mutex::new(None),
         }
     }
+
+    /// Parse a `statePath` body and cache the root the path was built against.
+    ///
+    /// The single place that turns a body into a path plus its cache update:
+    /// the sync and async entry points both call it, so they cannot disagree
+    /// about which root `current_state_root()` should report.
+    fn state_path_from_body(&self, body: &str) -> Result<StatePath<TestnetV0>> {
+        let trimmed = unwrap_quoted(body);
+        let path = StatePath::<TestnetV0>::from_str(trimmed)
+            .map_err(|e| anyhow::anyhow!("Failed to parse state path from '{trimmed}': {e}"))?;
+        // Cache the global state root embedded in the path so current_state_root
+        // returns the same root the Merkle proof was built against.
+        *self.lock_state_root() = Some(path.global_state_root());
+        Ok(path)
+    }
+
+    /// Parse a `statePaths` body and cache the front path's root.
+    fn state_paths_from_body(&self, body: &str) -> Result<Vec<StatePath<TestnetV0>>> {
+        let paths: Vec<StatePath<TestnetV0>> = serde_json::from_str(body)
+            .map_err(|e| anyhow::anyhow!("Failed to parse state paths from '{body}': {e}"))?;
+        // Cache the root the same way the single-commitment fetch does, and for
+        // the same reason: `current_state_root()` has to agree with the paths or
+        // a proof gets verified against a root it was not built for. Without
+        // this, the batch call left the constructor's placeholder in place and
+        // `current_state_root()` kept reporting it after a successful fetch.
+        //
+        // The front path is not an arbitrary pick. snarkVM's own
+        // `trace.prepare` reads exactly this vector's `front()` for the root it
+        // records in the execution, so reporting anything else here would mean
+        // this object disagrees with the proof it just helped build.
+        if let Some(first) = paths.first() {
+            *self.lock_state_root() = Some(first.global_state_root());
+        }
+        Ok(paths)
+    }
 }
 
 #[async_trait(?Send)]
@@ -202,15 +277,7 @@ impl QueryTrait<TestnetV0> for ProvableQuery {
     ) -> Result<StatePath<TestnetV0>> {
         let url = state_path_url(&self.api_base_url, commitment);
         let body = ureq_get_text("statePath", &url)?;
-        let trimmed = unwrap_quoted(&body);
-        let path = StatePath::<TestnetV0>::from_str(trimmed)
-            .map_err(|e| anyhow::anyhow!("Failed to parse state path from '{trimmed}': {e}"))?;
-        // Cache the global state root embedded in the path so current_state_root
-        // returns the same root the Merkle proof was built against.
-        let path_root = path.global_state_root();
-        let mut guard = self.lock_state_root();
-        *guard = Some(path_root);
-        Ok(path)
+        self.state_path_from_body(&body)
     }
     fn get_state_paths_for_commitments(
         &self,
@@ -221,22 +288,7 @@ impl QueryTrait<TestnetV0> for ProvableQuery {
         }
         let url = state_paths_url(&self.api_base_url, commitments);
         let body = ureq_get_text("statePaths", &url)?;
-        let paths: Vec<StatePath<TestnetV0>> = serde_json::from_str(&body)
-            .map_err(|e| anyhow::anyhow!("Failed to parse state paths from '{body}': {e}"))?;
-        // Cache the root the same way the single-commitment fetch does, and for
-        // the same reason: `current_state_root()` has to agree with the paths or
-        // a proof gets verified against a root it was not built for. Without
-        // this, the batch call left the constructor's placeholder in place and
-        // `current_state_root()` kept reporting it after a successful fetch.
-        //
-        // The front path is not an arbitrary pick. snarkVM's own
-        // `trace.prepare` reads exactly this vector's `front()` for the root it
-        // records in the execution, so reporting anything else here would mean
-        // this object disagrees with the proof it just helped build.
-        if let Some(first) = paths.first() {
-            *self.lock_state_root() = Some(first.global_state_root());
-        }
-        Ok(paths)
+        self.state_paths_from_body(&body)
     }
     async fn current_state_root_async(&self) -> Result<<TestnetV0 as Network>::StateRoot> {
         // Must match the sync version: return the root cached from the last
@@ -251,12 +303,66 @@ impl QueryTrait<TestnetV0> for ProvableQuery {
         &self,
         commitment: &Field<TestnetV0>,
     ) -> Result<StatePath<TestnetV0>> {
-        self.get_state_path_for_commitment(commitment)
+        let url = state_path_url(&self.api_base_url, commitment);
+        let body = ureq_get_text_off_thread("statePath", url).await?;
+        self.state_path_from_body(&body)
     }
     async fn get_state_paths_for_commitments_async(
         &self,
         commitments: &[Field<TestnetV0>],
     ) -> Result<Vec<StatePath<TestnetV0>>> {
-        self.get_state_paths_for_commitments(commitments)
+        if commitments.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = state_paths_url(&self.api_base_url, commitments);
+        let body = ureq_get_text_off_thread("statePaths", url).await?;
+        self.state_paths_from_body(&body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ureq_get_text_off_thread;
+    use std::task::{Context, Poll, Waker};
+
+    /// Nothing listens on port 9, so the failure is a refused connection:
+    /// the test finishes in milliseconds instead of waiting for a timeout.
+    const DEAD_URL: &str = "http://127.0.0.1:9/statePath/1field";
+
+    /// Poll a future to completion without a runtime.
+    ///
+    /// The inline fallback finishes on the first poll, so a no-op waker is
+    /// enough — there is nothing to wake.
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let mut context = Context::from_waker(Waker::noop());
+        let mut future = Box::pin(future);
+        loop {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+                return value;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// Inside a runtime the fetch must be handed to the blocking pool, and the
+    /// caller must get the network error — not a panic from the hand-off.
+    #[tokio::test]
+    async fn a_fetch_inside_a_runtime_goes_off_the_worker() {
+        let err = ureq_get_text_off_thread("statePath", DEAD_URL.to_string())
+            .await
+            .expect_err("a refused connection is an error")
+            .to_string();
+        assert!(err.contains("Provable statePath"), "{err}");
+        assert!(err.contains(DEAD_URL), "the URL must be named: {err}");
+    }
+
+    /// Outside a runtime `spawn_blocking` would panic. The fallback has to run
+    /// the fetch inline so a caller with its own executor still gets an error.
+    #[test]
+    fn a_fetch_without_a_runtime_runs_inline_instead_of_panicking() {
+        let err = block_on(ureq_get_text_off_thread("statePath", DEAD_URL.to_string()))
+            .expect_err("a refused connection is an error")
+            .to_string();
+        assert!(err.contains("Provable statePath"), "{err}");
     }
 }
