@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [0.12.9](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.8...aleo-rust-sdk-v0.12.9) (2026-11-30)
+
+
+### Bug Fixes
+
+* **network:** a non-array records/all result is a failed read, not an empty wallet ([#133](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/133)) ([dc5534a](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/dc5534a58eebf736549406f7321e7468803e9d50))
+
 ## [0.12.8](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.7...aleo-rust-sdk-v0.12.8) (2026-11-30)
 
 
