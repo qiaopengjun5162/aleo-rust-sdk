@@ -232,6 +232,12 @@ What this implies in practice:
   that, convert once into your own error type at the call site.
 - **`Ok(None)` is not an error.** `get_balance()` returns `Ok(None)` when the
   account has no `credits.aleo/account` entry. Reserve `Err` for real failures.
+  `None` comes from exactly two responses — `404`, and `200` with a bare
+  `null` — and nothing else. A `403` (missing key at the edge, a WAF), a `429`
+  (rate limiting) or a `5xx` is a **failed read** and surfaces as `Err`, so a
+  rejected request can never be mistaken for an empty mapping. That distinction
+  is a contract you can build on: if you get `None`, the chain really had no
+  entry.
 - **Panics are for violated invariants.** Fallible public functions that can
   panic document it under `# Panics` in rustdoc.
 
