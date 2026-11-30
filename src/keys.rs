@@ -94,6 +94,41 @@ use std::str::FromStr;
 /// A proving/verifying key pair for one function (JS `FunctionKeyPair`).
 pub type FunctionKeyPair = (ProvingKey<TestnetV0>, VerifyingKey<TestnetV0>);
 
+/// Install every cached key pair into `process`, returning how many locators
+/// were installed.
+///
+/// This is the one place that knows the locator rules: a bare locator such as
+/// `inclusion` has no `program/function` shape and is skipped, a malformed
+/// locator is an error, and an install is **not** transactional — entries
+/// installed before a failure stay installed.
+///
+/// Shared by [`OfflineKeyProvider::install`] and [`AleoKeyProvider::install`]
+/// so the two cannot drift; both caches hold `HashMap<String, FunctionKeyPair>`.
+fn install_cached_keys(
+    cache: &HashMap<String, FunctionKeyPair>,
+    process: &Process<TestnetV0>,
+) -> Result<usize> {
+    let mut installed = 0;
+    for (locator, (proving_key, verifying_key)) in cache {
+        let Some((program, function)) = locator.split_once('/') else {
+            // "inclusion" and other bare locators have no program slot.
+            continue;
+        };
+        let program_id = ProgramID::<TestnetV0>::from_str(program)
+            .with_context(|| format!("Invalid program id in locator: {locator}"))?;
+        let function_name = Identifier::<TestnetV0>::from_str(function)
+            .with_context(|| format!("Invalid function name in locator: {locator}"))?;
+        process
+            .insert_proving_key(&program_id, &function_name, proving_key.clone())
+            .with_context(|| format!("Failed to install proving key for {locator}"))?;
+        process
+            .insert_verifying_key(&program_id, &function_name, verifying_key.clone())
+            .with_context(|| format!("Failed to install verifying key for {locator}"))?;
+        installed += 1;
+    }
+    Ok(installed)
+}
+
 /// The built-in key slots with pre-configured search parameters in the JS SDK
 /// (the `OfflineSearchParams.*Params()` constructors).
 ///
@@ -674,25 +709,7 @@ impl OfflineKeyProvider {
     /// `process`. The install is not transactional: earlier entries remain
     /// installed if a later one fails.
     pub fn install(&self, process: &Process<TestnetV0>) -> Result<usize> {
-        let mut installed = 0;
-        for (locator, (proving_key, verifying_key)) in &self.cache {
-            let Some((program, function)) = locator.split_once('/') else {
-                // "inclusion" and other bare locators have no program slot.
-                continue;
-            };
-            let program_id = ProgramID::<TestnetV0>::from_str(program)
-                .with_context(|| format!("Invalid program id in locator: {locator}"))?;
-            let function_name = Identifier::<TestnetV0>::from_str(function)
-                .with_context(|| format!("Invalid function name in locator: {locator}"))?;
-            process
-                .insert_proving_key(&program_id, &function_name, proving_key.clone())
-                .with_context(|| format!("Failed to install proving key for {locator}"))?;
-            process
-                .insert_verifying_key(&program_id, &function_name, verifying_key.clone())
-                .with_context(|| format!("Failed to install verifying key for {locator}"))?;
-            installed += 1;
-        }
-        Ok(installed)
+        install_cached_keys(&self.cache, process)
     }
 }
 
@@ -1196,24 +1213,7 @@ impl AleoKeyProvider {
     /// Fails when a locator is malformed or its program is not loaded in
     /// `process`.
     pub fn install(&self, process: &Process<TestnetV0>) -> Result<usize> {
-        let mut installed = 0;
-        for (locator, (proving_key, verifying_key)) in &self.cache {
-            let Some((program, function)) = locator.split_once('/') else {
-                continue;
-            };
-            let program_id = ProgramID::<TestnetV0>::from_str(program)
-                .with_context(|| format!("Invalid program id in locator: {locator}"))?;
-            let function_name = Identifier::<TestnetV0>::from_str(function)
-                .with_context(|| format!("Invalid function name in locator: {locator}"))?;
-            process
-                .insert_proving_key(&program_id, &function_name, proving_key.clone())
-                .with_context(|| format!("Failed to install proving key for {locator}"))?;
-            process
-                .insert_verifying_key(&program_id, &function_name, verifying_key.clone())
-                .with_context(|| format!("Failed to install verifying key for {locator}"))?;
-            installed += 1;
-        }
-        Ok(installed)
+        install_cached_keys(&self.cache, process)
     }
 
     async fn fetch_proving_key_bytes(&self, prover_uri: &str) -> Result<ProvingKey<TestnetV0>> {

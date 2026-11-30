@@ -773,7 +773,7 @@ impl RecordScanService {
         let payload = owned_payload(uuid, &filter);
 
         let body = self.post_json("/records/owned", &headers, None, &payload, &[422]).await?;
-        parse_owned_records(&body)
+        parse_record_array(&body, "/records/owned")
     }
 
     /// Return the first record matching `filter` (JS `findRecord`).
@@ -1048,47 +1048,6 @@ impl fmt::Debug for RecordScanService {
 
 // ── helpers ──────────────────────────────────────────────────────────────
 
-/// Accept both documented shapes: a bare array, or `{"data": [...]}`.
-///
-/// An object *without* a `data` array is an error, not an empty result. A
-/// caller that sees `Ok(vec![])` concludes "this account owns nothing", so
-/// guessing there turns an unrecognised response into a wrong balance — the
-/// failure mode that looks like success.
-fn parse_owned_records(body: &str) -> Result<Vec<OwnedRecord>> {
-    let value: serde_json::Value =
-        serde_json::from_str(body).context("Failed to parse /records/owned response")?;
-
-    let array = match value {
-        serde_json::Value::Array(items) => items,
-        serde_json::Value::Object(mut map) => match map.remove("data") {
-            Some(serde_json::Value::Array(items)) => items,
-            None => {
-                let mut keys: Vec<String> = map.keys().cloned().collect();
-                keys.sort();
-                bail!(
-                    "RSS /records/owned returned an object with no `data` array (keys: [{}])",
-                    keys.join(", ")
-                )
-            }
-            Some(other) => {
-                bail!(
-                    "RSS /records/owned returned `data` as {}, expected an array",
-                    json_kind(&other)
-                )
-            }
-        },
-        other => bail!(
-            "RSS /records/owned returned {}, expected an array",
-            json_kind(&other)
-        ),
-    };
-
-    array
-        .into_iter()
-        .map(|item| serde_json::from_value(item).context("Failed to parse an owned record"))
-        .collect()
-}
-
 fn json_kind(value: &serde_json::Value) -> &'static str {
     match value {
         serde_json::Value::Null => "null",
@@ -1334,31 +1293,49 @@ mod tests {
             "spent": false,
         });
 
-        let bare = parse_owned_records(&serde_json::json!([item.clone()]).to_string()).unwrap();
+        let bare = parse_record_array::<OwnedRecord>(
+            &serde_json::json!([item.clone()]).to_string(),
+            "/records/owned",
+        )
+        .unwrap();
         assert_eq!(bare.len(), 1);
         assert_eq!(bare[0].program_name.as_deref(), Some("credits.aleo"));
 
-        let wrapped =
-            parse_owned_records(&serde_json::json!({ "data": [item] }).to_string()).unwrap();
+        let wrapped = parse_record_array::<OwnedRecord>(
+            &serde_json::json!({ "data": [item] }).to_string(),
+            "/records/owned",
+        )
+        .unwrap();
         assert_eq!(wrapped.len(), 1);
     }
 
     #[test]
     fn owned_records_rejects_unexpected_shapes() {
-        let err = parse_owned_records("\"nope\"").unwrap_err().to_string();
+        let err = parse_record_array::<OwnedRecord>("\"nope\"", "/records/owned")
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("expected an array"), "unexpected error: {err}");
 
-        let err = parse_owned_records(r#"{"data":"nope"}"#).unwrap_err().to_string();
+        let err = parse_record_array::<OwnedRecord>(r#"{"data":"nope"}"#, "/records/owned")
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("expected an array"), "unexpected error: {err}");
 
         // An object with no `data` array is an error, not "you own nothing".
-        let err = parse_owned_records(r#"{"error":"uuid not found"}"#).unwrap_err().to_string();
+        let err =
+            parse_record_array::<OwnedRecord>(r#"{"error":"uuid not found"}"#, "/records/owned")
+                .unwrap_err()
+                .to_string();
         assert!(err.contains("no `data` array"), "unexpected error: {err}");
         assert!(err.contains("error"), "the keys must be reported: {err}");
 
         // A genuinely empty result is still fine.
-        assert!(parse_owned_records("[]").unwrap().is_empty());
-        assert!(parse_owned_records(r#"{"data":[]}"#).unwrap().is_empty());
+        assert!(parse_record_array::<OwnedRecord>("[]", "/records/owned").unwrap().is_empty());
+        assert!(
+            parse_record_array::<OwnedRecord>(r#"{"data":[]}"#, "/records/owned")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
