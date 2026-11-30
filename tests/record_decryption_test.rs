@@ -455,6 +455,40 @@ async fn scan_reports_no_truncation_when_the_range_ends_at_the_ceiling() {
     assert!(outcome.is_empty(), "the fixture never provides ciphertexts");
 }
 
+/// A `records/all` answer whose `result` is not an array is a failed read, not a
+/// page with zero records. Before the fix, `scan_blocks` read the missing array
+/// as `count = 0`, treated the page as the last one, and returned
+/// `ScanOutcome::complete(vec![])` — "scan finished, you own nothing". A gateway
+/// error page that happens to be valid JSON would make a funded wallet look empty.
+#[tokio::test]
+async fn scan_treats_a_non_array_result_as_an_error_not_an_empty_wallet() {
+    let rng = &mut TestRng::default();
+    let acct = account(rng);
+
+    for result in [serde_json::json!({"unexpected": 1}), serde_json::Value::Null] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": result,
+            })))
+            .mount(&server)
+            .await;
+
+        let scanner = RecordScanner::new(client(&server));
+        let err = scanner
+            .scan_blocks(&acct.view_key.to_string(), 1, 2)
+            .await
+            .expect_err("a non-array result must not read as a complete empty scan");
+        assert!(
+            err.to_string().contains("array"),
+            "the error must name the wrong shape: {err}"
+        );
+    }
+}
+
 /// With one page more than the ceiling allows, the outcome has to say so. This is
 /// the case the old signature could not express: `Vec<AleoRecord>` came back
 /// looking complete while the tail of the range had never been read.

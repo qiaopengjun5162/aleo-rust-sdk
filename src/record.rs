@@ -300,28 +300,36 @@ impl RecordScanner {
 
         loop {
             let records_json = self.client.fetch_all_records(start, end, page, per_page).await?;
-            let count = records_json.as_array().map(|a| a.len()).unwrap_or(0);
+            // `fetch_all_records` already rejects a non-array `result`, so this
+            // is a belt-and-braces check. Defaulting to 0 here was the second
+            // half of the bug: it turned "the node answered with something that
+            // is not a page" into "this page had no records", which then reads
+            // as "scan complete, nothing owned".
+            let arr = records_json.as_array().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "records/all page {page} is not an array: {}",
+                    crate::hosted::truncate(&records_json.to_string())
+                )
+            })?;
+            let count = arr.len();
             tracing::info!("  page {page}: {count} records");
 
-            if let Some(arr) = records_json.as_array() {
-                for entry in arr {
-                    let program_id = entry["program_id"].as_str().unwrap_or("").to_string();
-                    let ciphertext_str = entry["record_ciphertext"].as_str().unwrap_or("");
-                    if ciphertext_str.is_empty() {
-                        continue;
-                    }
-                    if let Some((microcredits, data)) =
-                        Self::decrypt_record_parts(ciphertext_str, &vk)
-                    {
-                        results.push(AleoRecord {
-                            program_id,
-                            owner: owner_addr,
-                            microcredits,
-                            data,
-                            ciphertext: ciphertext_str.to_string(),
-                            spent: false,
-                        });
-                    }
+            for entry in arr {
+                let program_id = entry["program_id"].as_str().unwrap_or("").to_string();
+                let ciphertext_str = entry["record_ciphertext"].as_str().unwrap_or("");
+                if ciphertext_str.is_empty() {
+                    continue;
+                }
+                if let Some((microcredits, data)) = Self::decrypt_record_parts(ciphertext_str, &vk)
+                {
+                    results.push(AleoRecord {
+                        program_id,
+                        owner: owner_addr,
+                        microcredits,
+                        data,
+                        ciphertext: ciphertext_str.to_string(),
+                        spent: false,
+                    });
                 }
             }
 

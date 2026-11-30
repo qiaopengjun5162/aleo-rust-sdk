@@ -878,6 +878,38 @@ async fn test_fetch_all_records_error_bails() {
     );
 }
 
+/// The documented contract says a `result` that is not an array is a failure,
+/// not an empty page. A gateway error page that happens to be valid JSON, or an
+/// endpoint that changes `result` to an object, must not be read as "no records".
+#[tokio::test]
+async fn test_fetch_all_records_non_array_result_is_an_error() {
+    for result in [
+        serde_json::json!({"unexpected": "object"}),
+        serde_json::Value::Null,
+        serde_json::json!("a string"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": result,
+            })))
+            .mount(&server)
+            .await;
+
+        let client = mock_client(&server.uri());
+        let err = client
+            .fetch_all_records(0, 100, 1, 10)
+            .await
+            .expect_err("a non-array result must be an error, not a successful empty page");
+        assert!(
+            err.to_string().contains("array"),
+            "error must say the result is not an array: {err}"
+        );
+    }
+}
+
 /// `fetch_stablecoin_merkle_tree` parses the freeze list from the route the
 /// gateway actually serves.
 ///
