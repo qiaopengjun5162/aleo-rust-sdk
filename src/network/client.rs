@@ -214,6 +214,16 @@ fn build_http_client(
     builder.build().context("Failed to build HTTP client")
 }
 
+/// A `GET` whose body was read. The two arms are the two meanings of a missing
+/// value: `404` is "this resource is not here", everything else non-2xx is a
+/// fault. Keeping the `404` body lets the caller quote the node's explanation.
+enum FetchedBody {
+    /// A 2xx body, already checked to be non-empty.
+    Value(String),
+    /// A `404`, with whatever the node wrote in the body.
+    NotFound(String),
+}
+
 impl AleoHttpClient {
     /// Create a new client pointing at an Aleo node (default RPC endpoint).
     ///
@@ -311,6 +321,29 @@ impl AleoHttpClient {
     /// fault was in the transport. Both are errors to every caller of this
     /// function; the only question is which layer to blame.
     pub(crate) async fn get_text_checked(&self, url: &str) -> Result<String> {
+        match self.get_body(url).await? {
+            FetchedBody::Value(body) => Ok(body),
+            FetchedBody::NotFound(body) => {
+                anyhow::bail!(
+                    "GET {url} -> 404 Not Found: {}",
+                    crate::hosted::truncate(&body)
+                )
+            }
+        }
+    }
+
+    /// `GET url` and read the body, blaming the transport rather than the parser.
+    ///
+    /// This is the single implementation of "read a body, check the status,
+    /// reject an empty body". [`get_text_checked`] requires a value; the
+    /// mapping read treats a `404` as "no entry". Both route through here.
+    ///
+    /// Writing those checks twice is how the two drifted before: the mapping
+    /// read skipped the empty-body check, so a `200` with a 0-byte body
+    /// answered `Some("")` — a mapping value that never existed — and its
+    /// parser then reported "the response format changed" while the fault was
+    /// in the transport.
+    async fn get_body(&self, url: &str) -> Result<FetchedBody> {
         let resp = self
             .inner
             .get(url)
@@ -322,13 +355,16 @@ impl AleoHttpClient {
         let body = resp.text().await.with_context(|| {
             format!("GET {url} -> {status}: the response body could not be read")
         })?;
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(FetchedBody::NotFound(body));
+        }
         if !status.is_success() {
             anyhow::bail!("GET {url} -> {status}: {}", crate::hosted::truncate(&body));
         }
         if body.trim().is_empty() {
             anyhow::bail!("GET {url} -> {status} with a 0-byte body; nothing to parse");
         }
-        Ok(body)
+        Ok(FetchedBody::Value(body))
     }
 
     /// `GET url`, parsed as JSON.
@@ -662,24 +698,10 @@ impl AleoHttpClient {
             "{}/program/{program_id}/mapping/{mapping_name}/{key}",
             self.base_url
         );
-        let resp = self
-            .inner
-            .get(&url)
-            .headers(Self::headers())
-            .send()
-            .await
-            .with_context(|| format!("GET {url} failed"))?;
-        let status = resp.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
+        match self.get_body(&url).await? {
+            FetchedBody::Value(body) => Ok(Some(body)),
+            FetchedBody::NotFound(_) => Ok(None),
         }
-        let body = resp.text().await.with_context(|| {
-            format!("GET {url} -> {status}: the response body could not be read")
-        })?;
-        if !status.is_success() {
-            anyhow::bail!("GET {url} -> {status}: {}", crate::hosted::truncate(&body));
-        }
-        Ok(Some(body))
     }
 
     /// Turn a numeric mapping body into a value, or `None` for "no entry".
