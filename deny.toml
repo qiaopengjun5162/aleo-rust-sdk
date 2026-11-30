@@ -13,11 +13,6 @@ feature-depth = 1
 
 [advisories]
 ignore = [
-    # snarkVM transitive deps — unmaintained, no upgrade path.
-    # 注意：snarkVM 升级后会失效，cargo-deny 会报 `advisory-not-detected`，
-    # 届时删掉对应行即可（fxhash 已在 snarkVM 4.12 中移除）。
-    "RUSTSEC-2024-0436", # paste — unmaintained
-    "RUSTSEC-2025-0141", # bincode — unmaintained
     # curve25519-dalek AVX-512 scalar-multiplication bug. Not reachable in this
     # workspace: 4.1.3 only compiles that backend under
     # `all(curve25519_dalek_backend = "simd", nightly)` (src/backend/mod.rs), and
