@@ -826,7 +826,9 @@ async fn test_fetch_mapping_value_rest_non_u64_is_an_error() {
 
     let res = client.fetch_mapping_value_rest("credits.aleo", "account", "anykey").await;
     let err = res.expect_err("a non-u64 body must not read as a missing key");
-    let msg = err.to_string();
+    // `{:#}` walks the source chain: the endpoint is the outer context, the
+    // reason ("expected a u64 literal") sits underneath it.
+    let msg = format!("{err:#}");
     assert!(
         msg.contains("u64"),
         "error must name the expected literal: {msg}"
@@ -1993,6 +1995,31 @@ mod chain_reads {
         assert_eq!(
             client.fetch_public_balance("aleo1funded").await.unwrap(),
             123456
+        );
+    }
+
+    /// A never-funded address answers `200` with a bare `null` (measured
+    /// 2026-11-22 for a fresh address), not always a `404`. That is an absent
+    /// mapping entry, so it must read as a zero balance.
+    ///
+    /// `fetch_mapping_value_rest` already treats `null` this way. If this test
+    /// fails while that one passes, the two parsing paths have drifted apart
+    /// again — which is exactly how this bug got in.
+    #[tokio::test]
+    async fn public_balance_reads_a_null_body_as_zero() {
+        let server = MockServer::start().await;
+        let client = mock_client(&server.uri());
+
+        Mock::given(method("GET"))
+            .and(path("/program/credits.aleo/mapping/account/aleo1fresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("null"))
+            .mount(&server)
+            .await;
+
+        assert_eq!(
+            client.fetch_public_balance("aleo1fresh").await.unwrap(),
+            0,
+            "a null body means the address was never paid, which is a zero balance"
         );
     }
 

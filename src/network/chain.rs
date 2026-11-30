@@ -462,8 +462,9 @@ impl AleoHttpClient {
     /// Public balance of an address in microcredits (`credits.aleo/account`).
     ///
     /// A missing mapping entry means the address was never paid, so 0 is the
-    /// right answer there. A body that is present but not a `u64` is an error:
-    /// reporting 0 for it is how a funded account comes to look drained.
+    /// right answer there. That covers both shapes the node uses: a `404`, and
+    /// a `200` with a bare `null`. A body that is present but not a `u64` is an
+    /// error: reporting 0 for it is how a funded account comes to look drained.
     ///
     /// # Errors
     ///
@@ -474,14 +475,18 @@ impl AleoHttpClient {
         let Some(text) = self.mapping_value_raw("credits.aleo", "account", address).await? else {
             return Ok(0);
         };
-        let cleaned = text.trim().trim_matches('"');
-        let digits = cleaned.strip_suffix("u64").unwrap_or(cleaned);
-        digits.parse().with_context(|| {
-            format!(
+        match Self::parse_mapping_u64(&text) {
+            Ok(Some(microcredits)) => Ok(microcredits),
+            // A bare `null` body says the address was never paid — the same
+            // meaning as a 404, and measured independently on 2026-11-22 for a
+            // fresh address. Reading it as a parse error made every new account
+            // look like a response-format change instead of a zero balance.
+            Ok(None) => Ok(0),
+            Err(_) => anyhow::bail!(
                 "credits.aleo/account for {address} is not a u64: {}",
                 crate::hosted::truncate(&text)
-            )
-        })
+            ),
+        }
     }
 
     /// Check that `address`'s public balance covers `fee_amount_microcredits` —
