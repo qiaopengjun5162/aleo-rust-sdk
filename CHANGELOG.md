@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [0.12.8](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.7...aleo-rust-sdk-v0.12.8) (2026-11-30)
+
+
+### Bug Fixes
+
+* **network:** a null mapping body is a zero balance, not a parse error ([#130](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/130)) ([429ce2f](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/429ce2faf71a82c8ee36c9c6eeb1038f3383bb82))
+
 ## [0.12.7](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.6...aleo-rust-sdk-v0.12.7) (2026-11-30)
 
 
