@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [0.12.7](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.6...aleo-rust-sdk-v0.12.7) (2026-11-30)
+
+
+### Bug Fixes
+
+* **network:** only 404 means "no mapping entry" ([#128](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/128)) ([7e5ac15](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/7e5ac150f5c4fb4277af8432b3c6b157d57a697a))
+
 ## [0.12.6](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.5...aleo-rust-sdk-v0.12.6) (2026-11-25)
 
 
