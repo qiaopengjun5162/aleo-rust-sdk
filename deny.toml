@@ -18,6 +18,19 @@ ignore = [
     # 届时删掉对应行即可（fxhash 已在 snarkVM 4.12 中移除）。
     "RUSTSEC-2024-0436", # paste — unmaintained
     "RUSTSEC-2025-0141", # bincode — unmaintained
+    # curve25519-dalek AVX-512 scalar-multiplication bug. Not reachable in this
+    # workspace: 4.1.3 only compiles that backend under
+    # `all(curve25519_dalek_backend = "simd", nightly)` (src/backend/mod.rs), and
+    # `rust-toolchain.toml` pins `channel = "stable"`, so the `nightly` cfg set by
+    # its build.rs never fires. CI installs stable and MSRV only — there is no
+    # nightly job that could compile it.
+    #
+    # It is NOT harmless for everyone: a downstream user building on nightly on
+    # an AVX-512IFMA CPU would compile the buggy path. The real fix is
+    # curve25519-dalek 5.1.0, blocked because crypto_box 0.9.1 requires
+    # `curve25519-dalek = "4"` (the 5.x-compatible crypto_box is still
+    # 0.10.0-pre.0). Revisit when crypto_box ships a stable 0.10.
+    "RUSTSEC-2026-0620",
 ]
 #git-fetch-with-cli = true
 
