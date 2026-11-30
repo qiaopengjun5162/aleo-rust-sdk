@@ -898,7 +898,20 @@ impl AleoHttpClient {
         if let Some(err) = v.get("error") {
             anyhow::bail!("records/all error: {err}");
         }
-        v.get("result").cloned().context("records/all response missing result")
+        let result = v.get("result").context("records/all response missing result")?;
+        // The documented contract is "not an array is a failure". Without this
+        // check a `{"result": {...}}` or `{"result": null}` — an endpoint change
+        // or a gateway error page that happens to be valid JSON — is handed back
+        // as `Ok`, and `scan_blocks` reads a missing `.as_array()` as a page of
+        // zero records and reports "scan complete, nothing owned". That turns a
+        // failed read into a confident empty wallet.
+        if !result.is_array() {
+            anyhow::bail!(
+                "records/all result is not an array: {}",
+                crate::hosted::truncate(&result.to_string())
+            );
+        }
+        Ok(result.clone())
     }
 
     // ── Stablecoin API methods ──────────────────────────────────────────
