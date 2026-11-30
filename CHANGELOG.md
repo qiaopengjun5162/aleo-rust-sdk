@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [0.12.10](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.9...aleo-rust-sdk-v0.12.10) (2026-11-30)
+
+
+### Bug Fixes
+
+* **keys:** the shared HTTP client sends the browser User-Agent it promises ([#137](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/137)) ([f957bc8](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/f957bc8ef8f636975b87d928c96ab59435646355))
+* **network:** a 0-byte mapping body is a failed read, not an empty value ([#136](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/136)) ([4257f80](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/4257f8002855a6aaae1fc1c368fb7ac901e2daf5))
+* **network:** state-path fetches get a read timeout and leave the async worker ([#139](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/139)) ([7743c86](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/7743c86bef6a09a795cf32b17d9aff50210eb453))
+
 ## [0.12.9](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.8...aleo-rust-sdk-v0.12.9) (2026-11-30)
 
 
