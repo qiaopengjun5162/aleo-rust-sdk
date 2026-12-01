@@ -284,3 +284,26 @@ pub use sealance::{DEFAULT_TREE_DEPTH, SealanceMerkleTree, SiblingPath};
 /// let _ = core::marker::PhantomData::<TestnetV0>;
 /// ```
 pub use snarkvm;
+
+/// Compiles the README's `rust` code blocks as doctests.
+///
+/// The README is where most readers start, and until now nothing compiled it:
+/// its snippets were plain fenced blocks, so a rename or a removed import left
+/// the first thing a newcomer copies broken — which is exactly what happened
+/// when the Quick Start's `anyhow::Result` was missing from the dependency
+/// list. `#[cfg(doctest)]` keeps this item out of the rendered docs; it exists
+/// only while `cargo test --doc` runs, and every `rust` block in the README is
+/// then compiled (and, unless marked `no_run`, executed).
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
+/// The same guard for `README.zh-CN.md`.
+///
+/// Two front pages, one rule: neither may document code that does not compile.
+/// Kept as a separate item because `include_str!` takes one path — a single
+/// item cannot pull in both files, and merging them would defeat the point of
+/// having a Chinese front page.
+#[cfg(doctest)]
+#[doc = include_str!("../README.zh-CN.md")]
+pub struct ReadmeZhDoctests;

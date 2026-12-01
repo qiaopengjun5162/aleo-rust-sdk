@@ -72,7 +72,7 @@ anyhow = "1"
 
 ### 查询测试网（无需账户）
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 
 #[tokio::main]
@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### 生成账户 + 查询余额
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::snarkvm::prelude::TestRng;
 use aleo_rust_sdk::{AleoClient, AleoAccount};
 
@@ -123,7 +123,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### 公开转账（简单字符串输入）
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::snarkvm::console::program::ProgramID;
 use std::str::FromStr;
@@ -151,7 +151,7 @@ async fn main() -> anyhow::Result<()> {
 
 私密转账需要提供**解密的记录值**，而非原始 `&str` 参数。使用 `execute_and_broadcast_with_values`（v0.5.0+）传入预先解析的 `Vec<Value>`：
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::record_ciphertext::RecordCiphertext;
 use aleo_rust_sdk::snarkvm::{
@@ -192,10 +192,11 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-> 上面四段代码在每次 CI 都会参与编译：它们被逐字镜像到
-> [`examples/readme_quickstart.rs`](examples/readme_quickstart.rs)，由
-> `cargo build --all-targets` 编译。改一边就要改另一边——否则这一页又会开始
-> 教人写编译不过的代码。
+> 上面的代码块在每次 CI 都会参与编译——不是镜像，是直接编译。crate 用
+> `#[cfg(doctest)] #[doc = include_str!("../README.zh-CN.md")]` 把这一页接进
+> doctest（见 `src/lib.rs` 的 `ReadmeZhDoctests`），`cargo test --doc` 会编译
+> 其中的每个 ```` ```rust ```` 块。每块都标了 `no_run`：CI 验证的是能编译，不是网络能通；
+> 行为验证在 `tests/live_contract.rs`，那里因为要花手续费而标了 `#[ignore]`。
 
 CLI 工具会自动处理这个流程——参见下面 `aleo-cli transfer --mode private` 命令。
 
@@ -205,10 +206,18 @@ CLI 工具会自动处理这个流程——参见下面 `aleo-cli transfer --mod
 （`main() -> anyhow::Result<()>`）也很短；但代价是**没有可以 `match` 的错误枚举**。
 请在自己的应用边界上决定处理策略：
 
-```rust
-match client.get_block_height().await {
-    Ok(height) => println!("{height}"),
-    Err(err) => eprintln!("链上查询失败：{err:#}"),
+```rust,no_run
+use aleo_rust_sdk::AleoClient;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = AleoClient::new("https://api.explorer.provable.com/v2/testnet")?;
+
+    match client.get_block_height().await {
+        Ok(height) => println!("{height}"),
+        Err(err) => eprintln!("链上查询失败：{err:#}"),
+    }
+    Ok(())
 }
 ```
 
@@ -229,14 +238,34 @@ match client.get_block_height().await {
 
 如果应用需要结构化错误，在边界上转换一次，不要在各处检查字符串：
 
-```rust
+```rust,no_run
+use aleo_rust_sdk::AleoClient;
+use std::fmt;
+
 #[derive(Debug)]
 struct AppError(String);
 
-let height = client
-    .get_block_height()
-    .await
-    .map_err(|err| AppError(format!("{err:#}")))?;
+// `?` 需要它：`anyhow::Error: From<E>` 要求 `E: std::error::Error`。
+impl fmt::Display for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AppError {}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = AleoClient::new("https://api.explorer.provable.com/v2/testnet")?;
+
+    // 在这里转换一次，之后匹配 `AppError`，不再碰字符串。
+    let height = client
+        .get_block_height()
+        .await
+        .map_err(|err| AppError(format!("{err:#}")))?;
+    println!("{height}");
+    Ok(())
+}
 ```
 
 ## 模块地图
