@@ -67,9 +67,9 @@ fn confirmation_status(body: &str) -> Option<String> {
 /// Turn the `/transaction/broadcast` body into a transaction id.
 ///
 /// The success body is a JSON *string*, so the quotes come off. A body that
-/// still looks like JSON after that (`{…}`, `[…]`) or carries whitespace inside
-/// is not an id; guessing at it only moves the failure downstream, where it
-/// surfaces as a timeout on a transaction that was never named correctly. The
+/// still looks like JSON after that (`{…}`, `[…]`, `null`) or carries whitespace
+/// inside is not an id; guessing at it only moves the failure downstream, where
+/// it surfaces as a timeout on a transaction that was never named correctly. The
 /// whole body is kept in the error so the node's own words stay visible.
 fn decode_tx_id(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
@@ -80,7 +80,14 @@ fn decode_tx_id(raw: &str) -> Result<String> {
             crate::hosted::truncate(trimmed)
         );
     }
-    if id.starts_with('{') || id.starts_with('[') || id.contains(char::is_whitespace) {
+    // `null` is what a node returns when it accepted the request but has no id
+    // to hand back. Taken as a literal id it becomes a 404-polling loop against
+    // `/transaction/confirmed/null` that only ends as a misleading timeout.
+    if id.eq_ignore_ascii_case("null")
+        || id.starts_with('{')
+        || id.starts_with('[')
+        || id.contains(char::is_whitespace)
+    {
         anyhow::bail!(
             "broadcast returned something that is not a transaction id: {}",
             crate::hosted::truncate(trimmed)
@@ -1379,5 +1386,16 @@ mod tx_id_tests {
     fn a_quoted_empty_string_is_not_an_id() {
         let err = decode_tx_id("\"\"").unwrap_err().to_string();
         assert!(err.contains("no transaction id"), "{err}");
+    }
+
+    #[test]
+    fn a_json_null_is_not_an_id() {
+        // A node that accepted the broadcast but has no id returns `null`.
+        // Treating it as the literal id sends every confirmation poll to
+        // `/transaction/confirmed/null`, ending as a misleading timeout.
+        for raw in ["null", "\"null\"", " NULL ", "NuLl"] {
+            let err = decode_tx_id(raw).unwrap_err().to_string();
+            assert!(err.contains("not a transaction id"), "raw {raw:?}: {err}");
+        }
     }
 }
