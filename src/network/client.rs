@@ -290,6 +290,23 @@ impl AleoHttpClient {
 
     /// Helper: JSON-RPC POST call.
     async fn json_rpc(&self, method: &str, params: Vec<Value>) -> Result<Value> {
+        self.json_rpc_with("JSON-RPC", method, Value::Array(params)).await
+    }
+
+    /// POST one JSON-RPC request and return its `result`.
+    ///
+    /// The single implementation of the call: body, status, parse, the `error`
+    /// arm and the `result` extraction. `label` names the request in every
+    /// message. Two copies of this existed (`json_rpc` and the `records/all`
+    /// fetch) and neither looked at the status code, so a proxy's HTML error
+    /// page surfaced as "Failed to parse … response" — an error naming the
+    /// parser while the fault was the transport.
+    ///
+    /// The order of the checks carries meaning. A node answering `500` usually
+    /// still explains itself in a JSON-RPC `error` object, and that sentence is
+    /// worth more than the status line, so a structured error is reported
+    /// first; the status is the fallback when the body carries none.
+    async fn json_rpc_with(&self, label: &str, method: &str, params: Value) -> Result<Value> {
         let body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -303,14 +320,30 @@ impl AleoHttpClient {
             .headers(Self::json_headers())
             .json(&body)
             .send()
-            .await?;
-        let text = resp.text().await?;
-        let v: Value = serde_json::from_str(&text).context("Failed to parse JSON-RPC response")?;
+            .await
+            .with_context(|| format!("POST {method} failed"))?;
+        let status = resp.status();
+        let text = resp.text().await.with_context(|| {
+            format!("POST {method} -> {status}: the response body could not be read")
+        })?;
 
-        if let Some(err) = v.get("error") {
-            anyhow::bail!("JSON-RPC error ({method}): {err}");
+        let parsed: Option<Value> = serde_json::from_str(&text).ok();
+        if let Some(error) = parsed.as_ref().and_then(|value| value.get("error")) {
+            anyhow::bail!("{label} error ({method}): {error}");
         }
-        v.get("result").cloned().context("JSON-RPC response missing result")
+        if !status.is_success() {
+            anyhow::bail!("{label} -> {status}: {}", crate::hosted::truncate(&text));
+        }
+        let value = parsed.with_context(|| {
+            format!(
+                "Failed to parse {label} response: {}",
+                crate::hosted::truncate(&text)
+            )
+        })?;
+        value
+            .get("result")
+            .cloned()
+            .with_context(|| format!("{label} response missing result"))
     }
 
     /// `GET url`, failing on any non-2xx instead of handing the error page to
@@ -907,27 +940,7 @@ impl AleoHttpClient {
             "page": page,
             "recordsPerRequest": per_page,
         });
-        let body = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "records/all",
-            "params": params,
-        });
-
-        let resp = self
-            .inner
-            .post(&self.rpc_url)
-            .headers(Self::json_headers())
-            .json(&body)
-            .send()
-            .await?;
-        let text = resp.text().await?;
-        let v: Value =
-            serde_json::from_str(&text).context("Failed to parse records/all response")?;
-        if let Some(err) = v.get("error") {
-            anyhow::bail!("records/all error: {err}");
-        }
-        let result = v.get("result").context("records/all response missing result")?;
+        let result = self.json_rpc_with("records/all", "records/all", params).await?;
         // The documented contract is "not an array is a failure". Without this
         // check a `{"result": {...}}` or `{"result": null}` — an endpoint change
         // or a gateway error page that happens to be valid JSON — is handed back
@@ -940,7 +953,7 @@ impl AleoHttpClient {
                 crate::hosted::truncate(&result.to_string())
             );
         }
-        Ok(result.clone())
+        Ok(result)
     }
 
     // ── Stablecoin API methods ──────────────────────────────────────────

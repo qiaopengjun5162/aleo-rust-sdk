@@ -947,6 +947,76 @@ async fn test_fetch_all_records_non_array_result_is_an_error() {
     }
 }
 
+/// A proxy's `5xx` HTML page is a transport failure, not a JSON-RPC answer.
+///
+/// Both JSON-RPC call sites used to skip the status check, so an error page
+/// reached the caller as "Failed to parse … response" — an error naming the
+/// parser while the fault was the status.
+#[tokio::test]
+async fn test_a_5xx_page_is_reported_as_a_status_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/block/height/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("100"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("<html>upstream down</html>"))
+        .mount(&server)
+        .await;
+    let client = mock_client(&server.uri());
+
+    let err = client
+        .fetch_all_records(0, 100, 1, 10)
+        .await
+        .expect_err("a 5xx page is not a page of records")
+        .to_string();
+    assert!(err.contains("500"), "the status must be named: {err}");
+    assert!(
+        !err.contains("Failed to parse"),
+        "the parser must not be blamed for a transport failure: {err}"
+    );
+
+    let err = client
+        .fetch_records("aleo1viewkey")
+        .await
+        .expect_err("a 5xx page is not a record set")
+        .to_string();
+    assert!(err.contains("500"), "the status must be named: {err}");
+    assert!(
+        !err.contains("Failed to parse"),
+        "the parser must not be blamed for a transport failure: {err}"
+    );
+}
+
+/// The node's own explanation outranks the status line.
+///
+/// A node answering `500` normally still says what went wrong in a JSON-RPC
+/// `error` object; reporting only "500" would throw that away.
+#[tokio::test]
+async fn test_a_5xx_with_a_json_rpc_error_keeps_the_node_explanation() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": -32601, "message": "Method not found"}
+        })))
+        .mount(&server)
+        .await;
+    let client = mock_client(&server.uri());
+
+    let err = client
+        .fetch_all_records(0, 100, 1, 10)
+        .await
+        .expect_err("a JSON-RPC error is not a page of records")
+        .to_string();
+    assert!(
+        err.contains("Method not found"),
+        "the node's explanation must survive: {err}"
+    );
+}
+
 /// `fetch_stablecoin_merkle_tree` parses the freeze list from the route the
 /// gateway actually serves.
 ///
