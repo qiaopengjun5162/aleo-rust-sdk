@@ -64,6 +64,31 @@ fn confirmation_status(body: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Turn the `/transaction/broadcast` body into a transaction id.
+///
+/// The success body is a JSON *string*, so the quotes come off. A body that
+/// still looks like JSON after that (`{…}`, `[…]`) or carries whitespace inside
+/// is not an id; guessing at it only moves the failure downstream, where it
+/// surfaces as a timeout on a transaction that was never named correctly. The
+/// whole body is kept in the error so the node's own words stay visible.
+fn decode_tx_id(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let id = trimmed.trim_matches('"').trim();
+    if id.is_empty() {
+        anyhow::bail!(
+            "broadcast returned no transaction id: {}",
+            crate::hosted::truncate(trimmed)
+        );
+    }
+    if id.starts_with('{') || id.starts_with('[') || id.contains(char::is_whitespace) {
+        anyhow::bail!(
+            "broadcast returned something that is not a transaction id: {}",
+            crate::hosted::truncate(trimmed)
+        );
+    }
+    Ok(id.to_string())
+}
+
 /// HTTP client with browser-like headers for Aleo network interaction.
 ///
 /// # Proxy
@@ -554,6 +579,33 @@ impl AleoHttpClient {
         Ok(body)
     }
 
+    /// Broadcast and return the **bare** transaction id.
+    ///
+    /// `/transaction/broadcast` answers with a JSON string — a quoted `"at1…"` —
+    /// so the quotes have to come off before the id is usable in a URL, an
+    /// explorer link, or [`Self::wait_for_confirmation`]. Four call sites in
+    /// [`AleoClient`](crate::client::AleoClient) each did that by hand with
+    /// `trim_matches('"')`; the fifth one to be written would have been the one
+    /// that forgot, and it would have produced an id with quotes in it that
+    /// only fails once it reaches the node.
+    ///
+    /// `broadcast_transaction` still returns the body verbatim because it is
+    /// public and its callers may want the node's own bytes; this is the
+    /// typed-answer sibling for in-crate code.
+    ///
+    /// # Errors
+    ///
+    /// Same failures as [`Self::broadcast_transaction`], plus a body that is not
+    /// a transaction id at all. That check is not decoration: a node that
+    /// answers a JSON object — `{"id":"at1…"}`, or an error envelope behind a
+    /// 2xx — otherwise hands back a string that looks like an id to every
+    /// downstream caller, which then polls a URL built from JSON and reports a
+    /// timeout on a transaction that was never identified.
+    pub(crate) async fn broadcast_transaction_id(&self, tx_json: String) -> Result<String> {
+        let raw = self.broadcast_transaction(tx_json).await?;
+        decode_tx_id(&raw)
+    }
+
     /// Fetch a transaction by its ID and return the raw body.
     ///
     /// A non-2xx answer is an error: `/transaction/{id}` 404s for an id the node
@@ -611,6 +663,12 @@ impl AleoHttpClient {
     /// string, and a 2xx with any status other than `accepted`, keep polling
     /// rather than reporting a false confirmation: a false positive cannot be
     /// undone by waiting, a false negative can.
+    ///
+    /// A non-`404` error status (`403`, `429`, `5xx`) also keeps polling, since
+    /// the refusal may be transient, but it is not forgotten: the timeout error
+    /// reports the last status and body it saw, because "answer me later" and
+    /// "I am refusing every request" are different faults and the caller can
+    /// only act on the difference if the message states it.
     pub async fn wait_for_confirmation_with(
         &self,
         tx_id: &str,
@@ -623,15 +681,27 @@ impl AleoHttpClient {
             poll.interval
         );
 
-        // A failed poll — whether the request never reached the node or a 2xx
-        // arrived with an unreadable body — is treated as "no status yet" and
-        // the loop keeps polling, matching the policy above for a 2xx without
-        // a status string. The most recent failure is remembered, though: when
-        // no attempt ever confirms, the terminal error must name the cause
-        // instead of reading as a plain "not mined yet" timeout.
+        // A failed poll — whether the request never reached the node, a non-404
+        // status came back, or a 2xx arrived with an unreadable body — is
+        // treated as "no status yet" and the loop keeps polling, matching the
+        // policy above for a 2xx without a status string: a 503 from an
+        // overloaded node or a 429 from rate limiting can clear on its own.
+        // The most recent failure is remembered, though: when no attempt ever
+        // confirms, the terminal error must name the cause instead of reading
+        // as a plain "not mined yet" timeout.
         enum LastFailure {
             UnreadableBody(String),
             Transport(String),
+            /// A response that was neither 2xx nor the ordinary `404` pending
+            /// answer. `404` is the node saying "not in a block yet"; `403`
+            /// (missing API key, edge WAF) and `429`/`5xx` mean the poll never
+            /// asked the question at all, so the timeout must not imply the
+            /// transaction is merely pending. Dropping these on the floor is
+            /// how a revoked key comes to look like a slow chain.
+            Status {
+                status: reqwest::StatusCode,
+                body: String,
+            },
         }
         let mut last_failure: Option<LastFailure> = None;
 
@@ -682,9 +752,23 @@ impl AleoHttpClient {
                         }
                     }
                 }
-                Ok(res) => {
+                Ok(res) if res.status() == reqwest::StatusCode::NOT_FOUND => {
                     // 404 is the normal "not mined yet" answer.
-                    tracing::debug!("not yet confirmed ({}) on attempt {attempt}", res.status());
+                    tracing::debug!("not yet confirmed (404) on attempt {attempt}");
+                }
+                Ok(res) => {
+                    // Neither 2xx-with-a-status nor the pending 404: the node
+                    // refused the question. Keep polling (the refusal may be
+                    // transient) but remember it, because the timeout has to
+                    // say "the endpoint kept answering 503" rather than
+                    // "still not mined".
+                    let status = res.status();
+                    let body = match res.text().await {
+                        Ok(body) => crate::hosted::truncate(&body),
+                        Err(error) => format!("<body unreadable: {error}>"),
+                    };
+                    tracing::debug!("confirmation poll got {status} (attempt {attempt}): {body}");
+                    last_failure = Some(LastFailure::Status { status, body });
                 }
                 Err(error) => {
                     tracing::debug!("confirmation poll failed (attempt {attempt}): {error}");
@@ -703,6 +787,11 @@ impl AleoHttpClient {
             Some(LastFailure::Transport(error)) => anyhow::bail!(
                 "Timed out waiting for confirmation of {tx_id}; \
                  the status endpoint could not be reached: {error}"
+            ),
+            Some(LastFailure::Status { status, body }) => anyhow::bail!(
+                "Timed out waiting for confirmation of {tx_id}; \
+                 the last status response was {status} rather than a \
+                 confirmation: {body}"
             ),
             None => anyhow::bail!("Timed out waiting for confirmation of {tx_id}"),
         }
@@ -848,9 +937,7 @@ impl AleoHttpClient {
     /// Fails on a non-2xx, or when the unquoted body is not a `StateRoot`.
     pub async fn fetch_state_root_only(&self) -> Result<<TestnetV0 as Network>::StateRoot> {
         let url = format!("{}/stateRoot/latest", self.base_url);
-        let text = self.get_text_checked(&url).await?;
-        <TestnetV0 as Network>::StateRoot::from_str(text.trim().trim_matches('"'))
-            .context("Failed to parse state root")
+        self.get_state_root_checked(&url).await
     }
 
     /// Fetch the state root committed at `height` (REST GET).
@@ -888,7 +975,18 @@ impl AleoHttpClient {
         height: u32,
     ) -> Result<<TestnetV0 as Network>::StateRoot> {
         let url = format!("{}/stateRoot/{height}", self.base_url);
-        let text = self.get_text_checked(&url).await?;
+        self.get_state_root_checked(&url).await
+    }
+
+    /// `GET url` whose body must be a quoted state root.
+    ///
+    /// Two copies of this lived apart and had drifted: the `latest` one reported
+    /// only "Failed to parse state root", with neither the URL nor the body, so
+    /// a proxy's error page arrived as a parse failure that named no endpoint.
+    /// The error now always carries both — the URL says which call failed and
+    /// the body says what the node actually sent.
+    async fn get_state_root_checked(&self, url: &str) -> Result<<TestnetV0 as Network>::StateRoot> {
+        let text = self.get_text_checked(url).await?;
         <TestnetV0 as Network>::StateRoot::from_str(text.trim().trim_matches('"'))
             .with_context(|| format!("GET {url}: not a state root: {text}"))
     }
@@ -1220,5 +1318,61 @@ mod proxy_tests {
             "a host listed in NO_PROXY must be reached directly"
         );
         request.abort();
+    }
+}
+
+#[cfg(test)]
+mod tx_id_tests {
+    use super::decode_tx_id;
+
+    #[test]
+    fn a_json_string_body_becomes_a_bare_id() {
+        assert_eq!(
+            decode_tx_id("\"at1gvw6lgx4fmh7js9qpvq4twyd8au8y6nvw0tpcm4kdkf8u2mcwy8qwhr3vr\"")
+                .unwrap(),
+            "at1gvw6lgx4fmh7js9qpvq4twyd8au8y6nvw0tpcm4kdkf8u2mcwy8qwhr3vr"
+        );
+    }
+
+    #[test]
+    fn surrounding_whitespace_does_not_reach_the_id() {
+        // `trim_matches('"')` alone leaves `"  at1…  "` as `  at1…  `, and an id
+        // with spaces in it builds a URL that 404s.
+        assert_eq!(decode_tx_id("  \"at1abc\"\n").unwrap(), "at1abc");
+    }
+
+    #[test]
+    fn an_unquoted_id_is_accepted() {
+        assert_eq!(decode_tx_id("at1abc").unwrap(), "at1abc");
+    }
+
+    #[test]
+    fn a_json_object_is_not_an_id() {
+        // The case the four hand-written copies missed: a 2xx carrying
+        // `{"id":"at1…"}` would have been returned as the "id" verbatim.
+        let err = decode_tx_id(r#"{"id":"at1abc"}"#).unwrap_err().to_string();
+        assert!(err.contains("not a transaction id"), "{err}");
+        assert!(
+            err.contains("at1abc"),
+            "the body must survive into the error: {err}"
+        );
+    }
+
+    #[test]
+    fn a_json_array_is_not_an_id() {
+        let err = decode_tx_id("[1,2]").unwrap_err().to_string();
+        assert!(err.contains("not a transaction id"), "{err}");
+    }
+
+    #[test]
+    fn an_empty_body_is_not_an_id() {
+        let err = decode_tx_id("  \n").unwrap_err().to_string();
+        assert!(err.contains("no transaction id"), "{err}");
+    }
+
+    #[test]
+    fn a_quoted_empty_string_is_not_an_id() {
+        let err = decode_tx_id("\"\"").unwrap_err().to_string();
+        assert!(err.contains("no transaction id"), "{err}");
     }
 }

@@ -175,6 +175,64 @@ async fn scan_skips_unparsable_ciphertext() {
     assert_eq!(records[0].microcredits, 42);
 }
 
+/// A page where *no* entry carries `record_ciphertext` is a changed response
+/// shape, not an empty wallet.
+///
+/// The neighbouring test above requires a lone ciphertext-less entry to be
+/// skipped without complaint, and that stays true. The difference is whether
+/// the field exists anywhere: if it never does, every entry is dropped, the
+/// short page ends the scan, and the caller is handed zero records with no way
+/// to tell that from an account holding nothing.
+#[tokio::test]
+async fn scan_refuses_a_page_that_never_names_a_ciphertext() {
+    let server = MockServer::start().await;
+    mock_rpc(serde_json::json!([
+        { "program_id": "credits.aleo" },
+        { "program_id": "credits.aleo", "commitment": "cm-1" },
+        { "programId": "credits.aleo", "recordCiphertext": "record1renamed" },
+    ]))
+    .await
+    .mount(&server)
+    .await;
+
+    let rng = &mut TestRng::default();
+    let acct = account(rng);
+    let scanner = RecordScanner::new(client(&server));
+    let err = scanner
+        .scan_blocks(&acct.view_key.to_string(), 1, 2)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        err.contains("record_ciphertext"),
+        "names the missing field: {err}"
+    );
+    assert!(
+        err.contains("empty wallet"),
+        "says what reading it as zero records would mean: {err}"
+    );
+}
+
+/// An empty page is not the failure above: nothing was returned, so nothing was
+/// skipped, and "this range holds no records" is a legitimate answer.
+#[tokio::test]
+async fn scan_accepts_an_empty_page() {
+    let server = MockServer::start().await;
+    mock_rpc(serde_json::json!([])).await.mount(&server).await;
+
+    let rng = &mut TestRng::default();
+    let acct = account(rng);
+    let scanner = RecordScanner::new(client(&server));
+    let outcome = scanner
+        .scan_blocks(&acct.view_key.to_string(), 1, 2)
+        .await
+        .expect("an empty range is not an error");
+
+    assert!(outcome.records.is_empty());
+    assert!(!outcome.truncated);
+}
+
 /// Entries with no `record_ciphertext` field (transition outputs, other record
 /// kinds) must be skipped without attempting decryption.
 #[tokio::test]
