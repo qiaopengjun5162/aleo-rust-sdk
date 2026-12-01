@@ -297,6 +297,15 @@ impl RecordScanner {
         let mut results = Vec::new();
         let per_page = 500;
         let mut page = 0u32;
+        // Entries the node returned, and how many of them had no
+        // `record_ciphertext` field at all. `/records/all` legitimately mixes in
+        // entries without one (see `scan_skips_entries_without_ciphertext`), so
+        // a few are normal; a page where *every* entry lacks the field is the
+        // response shape having changed, not an empty wallet. An empty string
+        // still counts as the field being present — it is a record entry with
+        // nothing in it, not a renamed key.
+        let mut entries_seen = 0usize;
+        let mut entries_missing_the_field = 0usize;
 
         loop {
             let records_json = self.client.fetch_all_records(start, end, page, per_page).await?;
@@ -315,8 +324,12 @@ impl RecordScanner {
             tracing::info!("  page {page}: {count} records");
 
             for entry in arr {
+                entries_seen += 1;
                 let program_id = entry["program_id"].as_str().unwrap_or("").to_string();
-                let ciphertext_str = entry["record_ciphertext"].as_str().unwrap_or("");
+                let Some(ciphertext_str) = entry["record_ciphertext"].as_str() else {
+                    entries_missing_the_field += 1;
+                    continue;
+                };
                 if ciphertext_str.is_empty() {
                     continue;
                 }
@@ -335,6 +348,10 @@ impl RecordScanner {
 
             // Stop if this page returned fewer records than the page size (last page)
             if count < per_page as usize {
+                Self::reject_a_page_without_the_ciphertext_field(
+                    entries_seen,
+                    entries_missing_the_field,
+                )?;
                 // Sort by amount descending (largest first for coin selection)
                 results.sort_by_key(|a| std::cmp::Reverse(a.microcredits));
                 return Ok(ScanOutcome::complete(results));
@@ -344,6 +361,10 @@ impl RecordScanner {
             // Safety: max `MAX_SCAN_PAGES` pages (50K records) to avoid infinite loops.
             if page >= MAX_SCAN_PAGES {
                 tracing::warn!("Reached max page limit ({MAX_SCAN_PAGES}) while scanning records");
+                Self::reject_a_page_without_the_ciphertext_field(
+                    entries_seen,
+                    entries_missing_the_field,
+                )?;
                 // The ceiling counts pages, it does not know the range ended. One
                 // more request tells "there was more" from "that was all" — without
                 // it, a range of exactly 50 000 records would report truncation
@@ -357,6 +378,28 @@ impl RecordScanner {
                 });
             }
         }
+    }
+
+    /// Reject a scan where no entry carried the `record_ciphertext` field.
+    ///
+    /// Skipping an entry without it is correct — `/records/all` mixes record
+    /// entries with transition outputs — but a scan where *every* entry lacks it
+    /// is a renamed field or a different response shape, not an empty wallet.
+    /// Without this the loop drops every entry, finds a short page, and reports
+    /// "scan complete" with zero records: the same confidently-empty answer the
+    /// non-array check above exists to prevent, one level further in.
+    fn reject_a_page_without_the_ciphertext_field(
+        entries_seen: usize,
+        entries_missing_the_field: usize,
+    ) -> Result<()> {
+        if entries_seen > 0 && entries_missing_the_field == entries_seen {
+            anyhow::bail!(
+                "records/all returned {entries_seen} entries and none had a \
+                 `record_ciphertext` field; the response shape changed, and \
+                 reading it as \"no records\" would report an empty wallet"
+            );
+        }
+        Ok(())
     }
 
     /// Scan the last `num_blocks` blocks (default 5_000) for records owned by the given view key.

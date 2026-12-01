@@ -336,8 +336,7 @@ impl AleoClient {
                 fee,
             )
             .await?;
-        let raw = self.network.broadcast_transaction(serde_json::to_string(&tx)?).await?;
-        Ok(raw.trim_matches('"').to_string())
+        self.network.broadcast_transaction_id(serde_json::to_string(&tx)?).await
     }
 
     /// Run a planned `credits.aleo` call with an explicit fee choice and broadcast it.
@@ -491,8 +490,7 @@ impl AleoClient {
             )
             .await?;
 
-        let raw = self.network.broadcast_transaction(serde_json::to_string(&tx)?).await?;
-        Ok(raw.trim_matches('"').to_string())
+        self.network.broadcast_transaction_id(serde_json::to_string(&tx)?).await
     }
 
     /// Full pipeline with pre-parsed snarkVM `Value` inputs.
@@ -524,8 +522,7 @@ impl AleoClient {
             )
             .await?;
 
-        let raw = self.network.broadcast_transaction(serde_json::to_string(&tx)?).await?;
-        Ok(raw.trim_matches('"').to_string())
+        self.network.broadcast_transaction_id(serde_json::to_string(&tx)?).await
     }
 
     // ── credits.aleo value operations (JS ProgramManager parity) ────────
@@ -961,8 +958,7 @@ impl AleoClient {
 
         // 7. Serialize and broadcast
         let tx_json = serde_json::to_string(&tx)?;
-        let raw = self.network.broadcast_transaction(tx_json).await?;
-        Ok(raw.trim_matches('"').to_string())
+        self.network.broadcast_transaction_id(tx_json).await
     }
 
     // ── On-chain queries ────────────────────────────────────────────────

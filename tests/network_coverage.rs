@@ -77,7 +77,15 @@ async fn test_fetch_state_root_only_bad_response() {
         .mount(&mock_server)
         .await;
 
-    assert!(client.fetch_state_root_only().await.is_err());
+    // The error has to say *which* call failed and *what* came back. It used to
+    // be a bare "Failed to parse state root", which is indistinguishable from
+    // the same failure at any other endpoint and hides a proxy error page.
+    let err = client.fetch_state_root_only().await.unwrap_err().to_string();
+    assert!(
+        err.contains("/stateRoot/latest"),
+        "no endpoint in error: {err}"
+    );
+    assert!(err.contains("not a state root"), "no body in error: {err}");
 }
 
 // ── fetch_state_root (combined) ──────────────────────────────────────

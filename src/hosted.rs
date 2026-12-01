@@ -200,8 +200,7 @@ impl AuthProvider {
                 api_key,
                 consumer_id,
             } => {
-                if self.jwt_is_fresh() {
-                    let jwt = self.cached_jwt().context("JWT cache vanished")?;
+                if let Some(jwt) = self.fresh_jwt() {
                     return Ok(vec![(AUTHORIZATION.to_string(), jwt)]);
                 }
                 let minted = self.mint_jwt(api_key, consumer_id).await?;
@@ -263,12 +262,17 @@ impl AuthProvider {
             .map(|jwt| jwt.token.clone())
     }
 
-    fn jwt_is_fresh(&self) -> bool {
+    /// The cached token, if it is still fresh enough to send.
+    ///
+    /// Deliberately one lock, not two. Asking "is it fresh?" and then asking
+    /// for the token let another task replace the cache in between, and the
+    /// second read then reported "JWT cache vanished" for a cache that had just
+    /// been refreshed — an error about a state that cannot occur, masking the
+    /// harmless race that produced it.
+    fn fresh_jwt(&self) -> Option<String> {
         let guard = self.jwt.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
-            Some(jwt) => now_secs() + JWT_REFRESH_MARGIN_SECS < jwt.expires_at,
-            None => false,
-        }
+        let jwt = guard.as_ref()?;
+        (now_secs() + JWT_REFRESH_MARGIN_SECS < jwt.expires_at).then(|| jwt.token.clone())
     }
 
     fn store_jwt(&self, jwt: CachedJwt) {

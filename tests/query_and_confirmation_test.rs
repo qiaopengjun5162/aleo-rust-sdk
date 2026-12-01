@@ -249,6 +249,86 @@ async fn unrecognised_status_keeps_polling_instead_of_confirming() {
 }
 
 #[tokio::test]
+async fn a_refused_poll_keeps_polling_but_the_timeout_names_the_status() {
+    // 503 is not "still in the mempool" — the node refused to answer. Waiting
+    // is still right (an overloaded node recovers), but the terminal error must
+    // carry the status, or a caller diagnosing "my transaction never confirms"
+    // is told to wait longer for a node that will never answer this poll.
+    let server = MockServer::start().await;
+    mount_confirmed(&server, 503, r#"{"message":"upstream overloaded"}"#).await;
+    let c = AleoHttpClient::new_with_rpc(&server.uri(), &server.uri()).unwrap();
+
+    let err = c
+        .wait_for_confirmation_with("tx_refused", fast_poll(2))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Timed out"), "still a timeout at heart: {err}");
+    assert!(err.contains("503"), "the refusal is missing: {err}");
+    assert!(
+        err.contains("upstream overloaded"),
+        "the node's own words are the useful part: {err}"
+    );
+}
+
+#[tokio::test]
+async fn a_revoked_key_says_403_instead_of_looking_like_a_slow_chain() {
+    // The epilogue for the defect this branch was added for: every poll is
+    // rejected, nothing ever confirms, and the caller used to be told only
+    // "Timed out", which reads as a healthy chain being slow.
+    let server = MockServer::start().await;
+    mount_confirmed(&server, 403, r#"{"message":"missing api key"}"#).await;
+    let c = AleoHttpClient::new_with_rpc(&server.uri(), &server.uri()).unwrap();
+
+    let err = c
+        .wait_for_confirmation_with("tx_forbidden", fast_poll(2))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("403"), "the refusal is missing: {err}");
+    assert!(
+        !err.contains("could not be reached"),
+        "the node answered, it just said no: {err}"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_404_timeout_does_not_borrow_the_status_wording() {
+    // The 404 branch must stay out of `LastFailure::Status`, otherwise every
+    // ordinary slow transaction would report its timeout as a refused poll.
+    let server = MockServer::start().await;
+    mount_confirmed(&server, 404, r#"{"message":"transaction not found"}"#).await;
+    let c = AleoHttpClient::new_with_rpc(&server.uri(), &server.uri()).unwrap();
+
+    let err = c.wait_for_confirmation_with("tx1", fast_poll(2)).await.unwrap_err().to_string();
+    assert!(err.contains("Timed out"), "{err}");
+    assert!(
+        !err.contains("404"),
+        "a pending transaction is not a refused poll: {err}"
+    );
+}
+
+#[tokio::test]
+async fn a_later_confirmation_clears_an_earlier_refusal() {
+    // A transient 503 must not outlive the transaction it delayed: once a poll
+    // answers `accepted`, the call succeeds and the remembered failure is
+    // irrelevant.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"/transaction/confirmed/.+"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("busy"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount_confirmed(&server, 200, r#"{"status":"accepted","type":"execute"}"#).await;
+    let c = AleoHttpClient::new_with_rpc(&server.uri(), &server.uri()).unwrap();
+
+    c.wait_for_confirmation_with("tx_recovered", fast_poll(3))
+        .await
+        .expect("a 503 followed by an accepted is a confirmation");
+}
+
+#[tokio::test]
 async fn one_attempt_means_one_request_and_no_trailing_sleep() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
