@@ -42,11 +42,11 @@ pub const MAX_CONCURRENT_BLOCK_REQUESTS: usize = 4;
 impl AleoHttpClient {
     // ── Blocks ──────────────────────────────────────────────────────────
 
+    /// Fetch the latest block.
     ///
     /// # Errors
     ///
     /// Fails on a non-2xx, or when the body is not a JSON object.
-    /// Fetch the latest block.
     pub async fn fetch_latest_block(&self) -> Result<Value> {
         let url = format!("{}/block/latest", self.base_url);
         self.get_json(&url).await
@@ -70,11 +70,11 @@ impl AleoHttpClient {
         self.get_json(&url).await
     }
 
+    /// Fetch the hash of the latest block.
     ///
     /// # Errors
     ///
     /// Fails on a non-2xx, or when the body is not a JSON string.
-    /// Fetch the hash of the latest block.
     pub async fn fetch_latest_block_hash(&self) -> Result<String> {
         let url = format!("{}/block/hash/latest", self.base_url);
         self.get_json_string(&url).await
@@ -422,21 +422,21 @@ impl AleoHttpClient {
 
     // ── Committee and mempool ───────────────────────────────────────────
 
+    /// The current committee (validator set, stakes and rounds).
     ///
     /// # Errors
     ///
     /// Fails on a non-2xx, or when the body is not a JSON object.
-    /// The current committee (validator set, stakes and rounds).
     pub async fn fetch_committee(&self) -> Result<Value> {
         let url = format!("{}/committee/latest", self.base_url);
         self.get_json(&url).await
     }
 
+    /// The committee as of a specific block height.
     ///
     /// # Errors
     ///
     /// Fails on a non-2xx, or when the body is not a JSON object.
-    /// The committee as of a specific block height.
     pub async fn fetch_committee_at(&self, height: u32) -> Result<Value> {
         let url = format!("{}/committee/{height}", self.base_url);
         self.get_json(&url).await

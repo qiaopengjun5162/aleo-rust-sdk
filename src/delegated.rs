@@ -75,7 +75,7 @@ use std::fmt;
 use std::io::Cursor;
 use zeroize::Zeroizing;
 
-use crate::hosted::{AuthProvider, session_cookie, truncate};
+use crate::hosted::{AuthProvider, parse_json_body, session_cookie, truncate};
 
 // Re-exported so `delegated::ApiAuth` (and its documented paths) keep working
 // now that the envelope is shared with [`crate::scanner`].
@@ -386,8 +386,7 @@ impl DelegatedProver {
             bail!("DPS /pubkey returned {status}: {}", truncate(&body));
         }
 
-        let key: EphemeralKey =
-            serde_json::from_str(&body).context("Failed to parse /pubkey response")?;
+        let key: EphemeralKey = parse_json_body(&body, "DPS /pubkey response")?;
         Ok((key, cookie))
     }
 
@@ -456,7 +455,7 @@ impl DelegatedProver {
         if !status.is_success() {
             bail!("DPS {path} returned {status}: {}", truncate(&body));
         }
-        serde_json::from_str(&body).context("Failed to parse prove response")
+        parse_json_body(&body, "prove response")
     }
 
     /// Resolve the auth headers for one request, minting a JWT when needed.

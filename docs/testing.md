@@ -7,7 +7,7 @@ run on every pull request.
 
 | Layer | Command | Notes |
 |---|---|---|
-| Unit + integration | `cargo nextest run --all-features` | ~750 tests. A few proving tests take ~40 s each |
+| Unit + integration | `cargo nextest run --all-features` | ~840 tests (2026-12-01). A few proving tests take ~40 s each |
 | Doc tests | `cargo test --doc --all-features` | `cargo nextest` does not run these, hence the separate step |
 | Live network | `ALEO_REST_URL=… cargo test -- --ignored` | 19 `#[ignore]` tests. Without the env var they print `skipping` and return `ok`, so the nightly `slow-tests.yml` job owns them |
 | Coverage | `cargo llvm-cov --all-features --fail-under-lines 87` | Line coverage only |

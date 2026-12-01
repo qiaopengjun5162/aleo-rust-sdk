@@ -154,12 +154,12 @@ pub struct ExecutionEngine {
 }
 
 impl ExecutionEngine {
+    /// Initialize using `Process::load()` (loads current consensus version keys).
     ///
     /// # Errors
     ///
     /// Fails when snarkVM's parameter set cannot be loaded — usually a partial or
     /// corrupt download of the universal SRS, not a problem with this code.
-    /// Initialize using `Process::load()` (loads current consensus version keys).
     pub fn new() -> Result<Self> {
         let process = Process::<TestnetV0>::load()?;
         Ok(Self { process })
@@ -178,12 +178,12 @@ impl ExecutionEngine {
         Ok(engine)
     }
 
+    /// Inject fee proving/verifying keys for testnet fee_public support.
     ///
     /// # Errors
     ///
     /// Fails when the V0 fee proving or verifying key cannot be deserialized from the
     /// compiled-in parameters.
-    /// Inject fee proving/verifying keys for testnet fee_public support.
     pub fn inject_fee_keys(&mut self) -> Result<()> {
         tracing::info!("Loading fee keys from testnet parameters...");
         let fee_pk = fee_keys::load_pk().context("Failed to deserialize V0 fee proving key")?;
@@ -199,13 +199,13 @@ impl ExecutionEngine {
         Ok(())
     }
 
+    /// Add a program to the engine.
     ///
     /// # Errors
     ///
     /// Fails when the program's imports are not already in the process, or when it
     /// conflicts with a program of the same id already loaded. Imports are not
     /// resolved on demand — add them first.
-    /// Add a program to the engine.
     pub fn add_program(&self, program: &Program<TestnetV0>) -> Result<()> {
         // `add_program` is on ProcessExclusiveGuard, accessed via lock()
         self.process.lock().add_program(program)?;

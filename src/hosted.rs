@@ -345,6 +345,22 @@ pub(crate) fn truncate(body: &str) -> String {
     format!("{cut}…")
 }
 
+/// Parse `body` as JSON, and when it is not JSON, say what came back.
+///
+/// Nine call sites used to report a bare `Failed to parse … response`: an error
+/// that names the parser and nothing else, so the caller had no way to tell a
+/// proxy's HTML error page from a service that changed shape. `what` names the
+/// request; the body is capped by [`truncate`] so a full HTML page cannot flood
+/// a log or an error chain.
+///
+/// `crate::network::client`'s JSON-RPC path learned this first and the other
+/// eight copies did not, which is the same drift that put a 403 behind a
+/// "Timed out" message: one rule, many copies, one of them right.
+pub(crate) fn parse_json_body<T: serde::de::DeserializeOwned>(body: &str, what: &str) -> Result<T> {
+    serde_json::from_str(body)
+        .with_context(|| format!("Failed to parse {what}: {}", truncate(body)))
+}
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

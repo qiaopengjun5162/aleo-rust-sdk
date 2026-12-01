@@ -955,6 +955,39 @@ async fn test_fetch_all_records_non_array_result_is_an_error() {
     }
 }
 
+/// A 2xx whose body is not JSON has to say what came back.
+///
+/// `Failed to parse … response` names the parser and nothing else, so a proxy's
+/// "please wait" page and a service that changed shape look identical. Nine call
+/// sites reported it that way; only the JSON-RPC path quoted the body.
+#[tokio::test]
+async fn test_a_200_that_is_not_json_quotes_the_body() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/block/latest"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html><body>maintenance window</body></html>"),
+        )
+        .mount(&server)
+        .await;
+    let client = mock_client(&server.uri());
+
+    let err = client
+        .fetch_latest_block()
+        .await
+        .expect_err("an HTML page is not a block")
+        .to_string();
+    assert!(
+        err.contains("did not return JSON"),
+        "names the parser: {err}"
+    );
+    assert!(
+        err.contains("maintenance window"),
+        "the body is what tells the caller what happened: {err}"
+    );
+}
+
 /// A proxy's `5xx` HTML page is a transport failure, not a JSON-RPC answer.
 ///
 /// Both JSON-RPC call sites used to skip the status check, so an error page

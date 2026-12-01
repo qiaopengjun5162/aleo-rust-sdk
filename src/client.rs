@@ -89,20 +89,20 @@ pub struct AleoClient {
 }
 
 impl AleoClient {
+    /// Create a new client pointing at an Aleo node.
     ///
     /// # Errors
     ///
     /// Fails when the default HTTP client cannot be built.
-    /// Create a new client pointing at an Aleo node.
     pub fn new(node_url: &str) -> Result<Self> {
         Ok(Self::with_network(AleoHttpClient::new(node_url)?))
     }
 
+    /// Create a client with a custom RPC URL (for testing with wiremock).
     ///
     /// # Errors
     ///
     /// Fails when the default HTTP client cannot be built.
-    /// Create a client with a custom RPC URL (for testing with wiremock).
     pub fn new_with_rpc(rest_url: &str, rpc_url: &str) -> Result<Self> {
         let network = AleoHttpClient::new_with_rpc(rest_url, rpc_url)?;
         Ok(Self::with_network(network))
@@ -122,24 +122,24 @@ impl AleoClient {
 
     // ── Account management ──────────────────────────────────────────────
 
+    /// Set the account from a private key string.
     ///
     /// # Errors
     ///
     /// Fails when `pk_str` is not a valid private key. On failure a previously set
     /// account stays in place, so a typo cannot clear working state.
-    /// Set the account from a private key string.
     pub fn set_account_from_private_key_str(&mut self, pk_str: &str) -> Result<()> {
         let account = crate::account::AleoAccount::from_private_key_str(pk_str)?;
         self.account = Some(account);
         Ok(())
     }
 
+    /// Get a reference to the current account, or error if not set.
     ///
     /// # Errors
     ///
     /// Fails when no account has been set. See
     /// [`Self::set_account_from_private_key_str`].
-    /// Get a reference to the current account, or error if not set.
     pub fn require_account(&self) -> Result<&crate::account::AleoAccount> {
         self.account.as_ref().ok_or_else(|| {
             anyhow::anyhow!("No account set. Call set_account_from_private_key_str() first.")
@@ -148,12 +148,12 @@ impl AleoClient {
 
     // ── Program management ──────────────────────────────────────────────
 
+    /// Load a program from source string and store it.
     ///
     /// # Errors
     ///
     /// Fails when `source` is not a valid Aleo program. On failure a previously
     /// loaded program stays in place.
-    /// Load a program from source string and store it.
     pub fn load_program_from_source(&mut self, source: &str) -> Result<()> {
         let program = AleoProgram::from_source(source)?;
         self.program = Some(program);
@@ -165,12 +165,12 @@ impl AleoClient {
         self.program = Some(program);
     }
 
+    /// Get a reference to the stored program, or error if not set.
     ///
     /// # Errors
     ///
     /// Fails when no program has been loaded. See
     /// [`Self::load_program_from_source`].
-    /// Get a reference to the stored program, or error if not set.
     pub fn require_program(&self) -> Result<&AleoProgram> {
         self.program.as_ref().ok_or_else(|| {
             anyhow::anyhow!("No program loaded. Call load_program_from_source() first.")

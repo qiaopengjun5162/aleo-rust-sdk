@@ -435,7 +435,12 @@ impl AleoHttpClient {
     /// `GET url`, parsed as JSON.
     pub(crate) async fn get_json(&self, url: &str) -> Result<Value> {
         let text = self.get_text_checked(url).await?;
-        serde_json::from_str(&text).with_context(|| format!("GET {url} did not return JSON"))
+        serde_json::from_str(&text).with_context(|| {
+            format!(
+                "GET {url} did not return JSON: {}",
+                crate::hosted::truncate(&text)
+            )
+        })
     }
 
     /// `GET url` whose body must be a JSON *string* (`"at1…"`).
