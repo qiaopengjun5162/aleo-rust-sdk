@@ -254,14 +254,14 @@ fn upgrading_guide_return_types_match() {
 }
 
 /// The two constants `docs/upgrading-0.12.md` calls new.
+///
+/// Both checks are `const {}` because they compare literal constants: a zero
+/// ceiling would make the truncation flag meaningless and a zero concurrency
+/// limit would stall the block-range fetcher, and neither is worth waiting for
+/// a test run to discover. Clippy's `assertions_on_constants` asks for exactly
+/// this form.
 #[test]
 fn upgrading_guide_constants_exist() {
-    assert!(
-        aleo_rust_sdk::record::MAX_SCAN_PAGES > 0,
-        "the ceiling the truncation flag reports against must be positive"
-    );
-    assert!(
-        aleo_rust_sdk::network::MAX_CONCURRENT_BLOCK_REQUESTS > 0,
-        "a concurrency limit of 0 would deadlock the block-range fetcher"
-    );
+    const { assert!(aleo_rust_sdk::record::MAX_SCAN_PAGES > 0) };
+    const { assert!(aleo_rust_sdk::network::MAX_CONCURRENT_BLOCK_REQUESTS > 0) };
 }
