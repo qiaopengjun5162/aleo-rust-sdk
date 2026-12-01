@@ -103,7 +103,7 @@ below. The newtype carrying them is `record_plaintext::RecordPlaintext<N>`.
 
 ### Read chain state (no private key)
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 
 #[tokio::main]
@@ -117,7 +117,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### Create an account and read its balance
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::snarkvm::prelude::TestRng;
 use aleo_rust_sdk::{AleoAccount, AleoClient};
 
@@ -135,7 +135,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### Public transfer
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::snarkvm::console::program::ProgramID;
 use std::str::FromStr;
@@ -161,8 +161,16 @@ async fn main() -> anyhow::Result<()> {
 A broadcast that returns HTTP 200 is **not** on chain — it means the node
 accepted the transaction into its mempool.
 
-```rust
-client.network.wait_for_confirmation(&tx_id).await?;
+```rust,no_run
+use aleo_rust_sdk::AleoClient;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = AleoClient::new("https://api.explorer.provable.com/v2/testnet")?;
+    let tx_id = "at1…"; // the id `execute_and_broadcast` returned
+    client.network.wait_for_confirmation(tx_id).await?;
+    Ok(())
+}
 ```
 
 `wait_for_confirmation` polls `/transaction/confirmed/{id}`: that route answers
@@ -184,7 +192,7 @@ error, because the transaction is on chain but its finalize block refused it.
 `AleoNetworkOptions` takes a network name once and derives the rest; every
 service URL can be overridden individually.
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::{AleoNetworkOptions, ApiAuth};
 
 let options = AleoNetworkOptions::testnet()

@@ -307,3 +307,13 @@ pub struct ReadmeDoctests;
 #[cfg(doctest)]
 #[doc = include_str!("../README.zh-CN.md")]
 pub struct ReadmeZhDoctests;
+
+/// The third page with runnable snippets: `docs/js-rust-guide.md`.
+///
+/// Guarded by `examples/doc_examples.rs` until now — a single `main` with the
+/// five snippets concatenated, sharing one scope. That form compiles even when a
+/// snippet does not: two shadowed `let client` bindings satisfy each other.
+/// Including the page directly compiles each block on its own.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/js-rust-guide.md")]
+pub struct JsRustGuideDoctests;
