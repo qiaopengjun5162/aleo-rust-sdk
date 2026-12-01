@@ -19,9 +19,9 @@ would catch a wrong answer. This crate has been bitten by exactly that gap: REST
 response shapes drifted while the mocks stayed green, more than once. The 87 %
 floor exists to catch untested paths, not to certify that the tests are sharp.
 
-## The READMEs are doctests
+## The docs are doctests
 
-`src/lib.rs` ends with two `#[cfg(doctest)]` items:
+`src/lib.rs` ends with three `#[cfg(doctest)]` items:
 
 ```rust
 #[cfg(doctest)]
@@ -30,23 +30,26 @@ pub struct ReadmeDoctests;
 ```
 
 `cfg(doctest)` keeps them out of `cargo doc`, and during `cargo test --doc`
-rustdoc compiles every ```` ```rust ```` block in both `README.md` and
-`README.zh-CN.md`. Before that each page was guarded by a hand-maintained mirror
-(`examples/readme_quickstart.rs`) whose own header said "changing `README.md`
-means changing this file too" — a copy kept in step by discipline, and discipline
-is not a build step.
+rustdoc compiles every ```` ```rust ```` block in `README.md`,
+`README.zh-CN.md` and `docs/js-rust-guide.md`. Before that each page was guarded
+by a hand-maintained mirror — `examples/readme_quickstart.rs` for the front pages
+and `examples/doc_examples.rs` for the guide — copies kept in step by a comment
+saying "change both". Discipline is not a build step, and the guide's mirror was
+a single `main` with its five snippets concatenated: a snippet could break on its
+own and still compile there, because two `let client` bindings shadowed each
+other. Both mirrors are deleted.
 
 Two conventions come with it:
 
-- **Every README block is ```` ```rust,no_run ````.** Doctests execute by
-  default, and these snippets either call the network or carry a placeholder
-  like `"APrivateKey1..."`. CI proves they compile; `tests/live_contract.rs`
-  proves they behave.
-- **`tests/doc_code_policy.rs` guards the wiring.** It fails if the
+- **Every block is ```` ```rust,no_run ````.** Doctests execute by default, and
+  these snippets either call the network or carry a placeholder like
+  `"APrivateKey1..."`. CI proves they compile; `tests/live_contract.rs` proves
+  they behave.
+- **`tests/doc_code_policy.rs` guards the wiring.** It fails if a page's
   `include_str!` disappears, if a block loses its `no_run`, if a block is
-  re-tagged as ```` ```text ````, or if the two READMEs stop having the same
-  number of blocks. Those are all failures in a Markdown file, which no amount
-  of compiling the crate can catch.
+  re-tagged as ```` ```text ````, if the two READMEs stop having the same number
+  of blocks, or if a mirror example comes back. Those are all failures in a
+  Markdown file, which no amount of compiling the crate can catch.
 
 ## Mutation testing (manual, not in CI)
 

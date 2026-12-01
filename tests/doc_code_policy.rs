@@ -21,7 +21,15 @@
 //! None of these can be caught by compiling the crate, because the failure is in
 //! a Markdown file. So this test reads the files.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+/// Every Markdown page whose code blocks are compiled by `cargo test --doc`.
+///
+/// Each one is wired into `src/lib.rs` with `#[cfg(doctest)]
+/// #[doc = include_str!(…)]`, and each was previously guarded by a hand-copied
+/// mirror instead — `examples/readme_quickstart.rs` for the two front pages and
+/// `examples/doc_examples.rs` for the guide. Both mirrors are gone.
+const DOC_PAGES: [&str; 3] = ["README.md", "README.zh-CN.md", "docs/js-rust-guide.md"];
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -98,16 +106,16 @@ fn assert_every_block_is_compile_only(page: &str, markdown: &str) {
 }
 
 #[test]
-fn readmes_are_compiled_as_doctests() {
+fn every_page_with_snippets_is_compiled_as_a_doctest() {
     let lib_rs = read("src/lib.rs");
-    for page in ["README.md", "README.zh-CN.md"] {
+    for page in DOC_PAGES {
         assert_page_is_wired_into_doctests(&lib_rs, page);
     }
 }
 
 #[test]
-fn readme_blocks_compile_without_running() {
-    for page in ["README.md", "README.zh-CN.md"] {
+fn every_documented_block_compiles_without_running() {
+    for page in DOC_PAGES {
         let markdown = read(page);
         assert_every_block_is_compile_only(page, &markdown);
     }
@@ -128,23 +136,18 @@ fn both_readmes_have_the_same_number_of_code_blocks() {
     );
 }
 
-/// `doc_examples.rs` is the third page with snippets, and it is an *example*
-/// rather than a doctest source — so nothing above covers it. Check it is still
-/// declared in the manifest, because `cargo build --all-targets` is what
-/// compiles it.
+/// The mirrors, gone. A copy kept in step by a comment ("change both") is not a
+/// build step; if one comes back, two sources disagree and the guard above only
+/// proves the Markdown one compiles.
 #[test]
-fn the_guide_example_is_still_declared() {
-    let manifest = read("Cargo.toml");
-    assert!(
-        manifest.contains("name = \"doc_examples\""),
-        "`[[example]] name = \"doc_examples\"` is gone from Cargo.toml, so \
-         `cargo build --all-targets` no longer compiles the snippets in \
-         `docs/js-rust-guide.md`."
-    );
-    assert!(
-        Path::new(&repo_root().join("examples/doc_examples.rs")).exists(),
-        "Cargo.toml declares the `doc_examples` example but the file is missing"
-    );
+fn the_mirror_examples_stay_deleted() {
+    for gone in ["examples/readme_quickstart.rs", "examples/doc_examples.rs"] {
+        assert!(
+            !repo_root().join(gone).exists(),
+            "`{gone}` is a hand-copied mirror of a page that `cargo test --doc` \
+             already compiles. Keeping it means two copies to update."
+        );
+    }
 }
 
 /// The parser above decides whether every other test in this file means
