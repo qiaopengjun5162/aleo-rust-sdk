@@ -21,7 +21,7 @@ use aleo_rust_sdk::AleoAccount;
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::AleoProgram;
 use aleo_rust_sdk::snarkvm::console::program::ProgramID;
-use aleo_rust_sdk::snarkvm::prelude::PrivateKey;
+use aleo_rust_sdk::snarkvm::prelude::{PrivateKey, TestnetV0};
 use std::str::FromStr;
 
 #[tokio::main]
@@ -55,7 +55,7 @@ async fn main() -> anyhow::Result<()> {
 
     // ── 4. Full pipeline: prove + broadcast ─────────────────────────────
     println!("📡 Full pipeline: proving and broadcasting...");
-    let program_id = ProgramID::<snarkvm::prelude::TestnetV0>::from_str("credits.aleo")?;
+    let program_id = ProgramID::<TestnetV0>::from_str("credits.aleo")?;
 
     let tx_id = client
         .execute_and_broadcast(

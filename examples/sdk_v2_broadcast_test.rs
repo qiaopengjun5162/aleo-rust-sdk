@@ -34,15 +34,12 @@ async fn main() -> anyhow::Result<()> {
 
     // 1. Check current balance
     //
-    // `fetch_mapping_value_rest` is the numeric helper: it strips the `u64`
-    // suffix and fails loudly when the body stops being a u64 literal, instead
-    // of letting a format change read as an empty account. A 404 (no entry yet)
-    // is a genuine zero.
-    let balance_before = client
-        .network
-        .fetch_mapping_value_rest("credits.aleo", "account", &self_addr)
-        .await?
-        .unwrap_or(0);
+    // `fetch_public_balance` is the single place that knows what "no entry"
+    // means: `404` and a `200` with a bare `null` are a genuine zero, and every
+    // other non-2xx is a failed read. Calling `fetch_mapping_value_rest` and
+    // `.unwrap_or(0)` here would re-implement that decision in the example — the
+    // exact duplication that made a new address report a format error in 0.12.8.
+    let balance_before = client.network.fetch_public_balance(&self_addr).await?;
     println!("Balance before: {balance_before} microcredits");
 
     // 2. Transfer to self
@@ -72,11 +69,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 4. Verify final balance
-    let balance_after = client
-        .network
-        .fetch_mapping_value_rest("credits.aleo", "account", &self_addr)
-        .await?
-        .unwrap_or(0);
+    let balance_after = client.network.fetch_public_balance(&self_addr).await?;
     println!("Balance after: {balance_after} microcredits");
 
     Ok(())
