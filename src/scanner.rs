@@ -109,7 +109,9 @@ use std::collections::HashMap;
 use std::fmt;
 use zeroize::Zeroizing;
 
-use crate::hosted::{ApiAuth, AuthProvider, EphemeralKey, session_cookie, truncate};
+use crate::hosted::{
+    ApiAuth, AuthProvider, EphemeralKey, parse_json_body, session_cookie, truncate,
+};
 use crate::record::{AleoRecord, RecordScanner};
 
 // The endpoint constants live in `options` so that this module and
@@ -757,7 +759,7 @@ impl RecordScanService {
                 &[],
             )
             .await?;
-        serde_json::from_str(&body).context("Failed to parse /register/encrypted response")
+        parse_json_body(&body, "RSS /register/encrypted response")
     }
 
     /// Fetch the records the scanner attributes to `uuid`.
@@ -878,7 +880,7 @@ impl RecordScanService {
         // Bare JSON string, *not* `{"uuid": ...}` — the guide is wrong here.
         let payload = serde_json::Value::String(uuid.to_string());
         let body = self.post_json("/status", &headers, None, &payload, &[422]).await?;
-        serde_json::from_str(&body).context("Failed to parse /status response")
+        parse_json_body(&body, "RSS /status response")
     }
 
     /// Drop the registration for `uuid`, so the scanner stops indexing.
@@ -993,8 +995,7 @@ impl RecordScanService {
             bail!("RSS /pubkey returned {status}: {}", truncate(&body));
         }
 
-        let key: EphemeralKey =
-            serde_json::from_str(&body).context("Failed to parse /pubkey response")?;
+        let key: EphemeralKey = parse_json_body(&body, "RSS /pubkey response")?;
         Ok((key, cookie))
     }
 
@@ -1068,8 +1069,7 @@ fn parse_record_array<T: serde::de::DeserializeOwned>(
     body: &str,
     endpoint: &str,
 ) -> Result<Vec<T>> {
-    let value: serde_json::Value = serde_json::from_str(body)
-        .with_context(|| format!("Failed to parse {endpoint} response"))?;
+    let value: serde_json::Value = parse_json_body(body, &format!("{endpoint} response"))?;
 
     let array = match value {
         serde_json::Value::Array(items) => items,
@@ -1111,8 +1111,7 @@ fn parse_record_array<T: serde::de::DeserializeOwned>(
 /// silently drops an entry would let a caller treat an unprobed serial number as
 /// unspent.
 fn parse_string_bool_map(body: &str, endpoint: &str) -> Result<HashMap<String, bool>> {
-    let value: serde_json::Value = serde_json::from_str(body)
-        .with_context(|| format!("Failed to parse {endpoint} response"))?;
+    let value: serde_json::Value = parse_json_body(body, &format!("{endpoint} response"))?;
     let object = match &value {
         serde_json::Value::Object(object) => object,
         other => bail!(
