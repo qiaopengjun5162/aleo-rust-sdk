@@ -15,16 +15,44 @@
 use std::fs;
 use std::path::Path;
 
-/// Lines in an example that pull snarkVM in without the re-export.
-fn bare_snarkvm_imports(text: &str) -> Vec<String> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| {
-            let trimmed = line.trim_start();
-            trimmed.starts_with("use snarkvm::") || trimmed.starts_with("extern crate snarkvm")
-        })
-        .map(|(index, line)| format!("line {}: {}", index + 1, line.trim()))
-        .collect()
+/// Lines in an example that reach snarkVM without the re-export.
+///
+/// A `use snarkvm::…` line is the obvious form, but not the only one:
+/// `ProgramID::<snarkvm::prelude::TestnetV0>` names the crate inline and fails
+/// for a reader exactly the same way, with the same remedy (add a second
+/// `snarkvm` dependency, get two incompatible copies). Only scanning for a
+/// leading `use` missed that.
+///
+/// Pure comment lines are skipped: an example may legitimately *discuss* the
+/// form it is warning against, and `///` text is not something a reader copies
+/// into `main.rs`. A trailing `//` on a line of code is not skipped — that
+/// starts to be a judgement call, and flagging it errs toward showing the
+/// re-export.
+fn bare_snarkvm_paths(text: &str) -> Vec<String> {
+    const REEXPORT: &str = "aleo_rust_sdk::";
+    const CRATE: &str = "snarkvm::";
+
+    let mut hits = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("extern crate snarkvm") {
+            hits.push(format!("line {}: {}", index + 1, line.trim()));
+            continue;
+        }
+        let mut from = 0;
+        while let Some(offset) = line[from..].find(CRATE) {
+            let start = from + offset;
+            if !line[..start].ends_with(REEXPORT) {
+                hits.push(format!("line {}: {}", index + 1, line.trim()));
+                break;
+            }
+            from = start + CRATE.len();
+        }
+    }
+    hits
 }
 
 #[test]
@@ -38,7 +66,7 @@ fn examples_import_snarkvm_through_the_reexport() {
             continue;
         }
         let text = fs::read_to_string(&path).expect("an example should be readable UTF-8");
-        let hits = bare_snarkvm_imports(&text);
+        let hits = bare_snarkvm_paths(&text);
         if !hits.is_empty() {
             offenders.push(format!("{path:?}:\n  {}", hits.join("\n  ")));
         }
@@ -54,11 +82,33 @@ fn examples_import_snarkvm_through_the_reexport() {
 }
 
 #[test]
-fn the_scan_actually_recognises_the_bad_form() {
+fn the_scan_actually_recognises_the_bad_forms() {
     // Without this, a typo in the pattern above would make the first test pass
     // for the wrong reason — it would find nothing because it looks for nothing.
-    let bad = "use aleo_rust_sdk::AleoAccount;\nuse snarkvm::prelude::TestRng;\n";
-    assert_eq!(bare_snarkvm_imports(bad).len(), 1);
+
+    // The obvious form.
+    let bad_use = "use aleo_rust_sdk::AleoAccount;\nuse snarkvm::prelude::TestRng;\n";
+    assert_eq!(bare_snarkvm_paths(bad_use).len(), 1);
+
+    // The form that slipped past the first version of this scan: the crate named
+    // inline, mid-line, in a turbofish.
+    let bad_inline = concat!(
+        "use aleo_rust_sdk::snarkvm::console::program::ProgramID;\n",
+        "let id = ProgramID::<snarkvm::prelude::TestnetV0>::from_str(\"credits.aleo\")?;\n",
+    );
+    assert_eq!(bare_snarkvm_paths(bad_inline).len(), 1);
+
+    // Same crate, reached through the re-export, on a line that also contains
+    // the word `snarkvm`: must not be a hit, or every correct example fails.
     let good = "use aleo_rust_sdk::snarkvm::prelude::TestRng;\n";
-    assert!(bare_snarkvm_imports(good).is_empty());
+    assert!(bare_snarkvm_paths(good).is_empty());
+    let good_inline = "let id = ProgramID::<aleo_rust_sdk::snarkvm::prelude::TestnetV0>::new();\n";
+    assert!(bare_snarkvm_paths(good_inline).is_empty());
+
+    // A doc comment may discuss the wrong form without being one.
+    let discussed = "/// Write `aleo_rust_sdk::snarkvm`, not `snarkvm::prelude`.\n";
+    assert!(bare_snarkvm_paths(discussed).is_empty());
+
+    // `extern crate` is the other way to name it.
+    assert_eq!(bare_snarkvm_paths("extern crate snarkvm;\n").len(), 1);
 }
