@@ -61,22 +61,30 @@ habit gives a "no function or associated item named" error, not a hint.
 
 ### Records
 
+🔴 **Two different types are called `RecordPlaintext`.** The crate root
+re-exports `account::RecordPlaintext`, a plain alias for snarkVM's
+`Record<TestnetV0, Plaintext<TestnetV0>>` that has **none** of the members
+below. The newtype carrying them is `record_plaintext::RecordPlaintext<N>`.
+`use aleo_rust_sdk::RecordPlaintext;` followed by `.microcredits()` is a
+"no method named" error, not a hint. Import `aleo_rust_sdk::record_plaintext`
+— `tests/doc_guide_paths.rs` pins every path in this section.
+
 | JS capability | Rust entry point | Notes |
 |---|---|---|
-| `RecordPlaintext` members | `RecordPlaintext::{owner, get_member, microcredits, nonce, commitment, tag, serial_number_string, record_view_key, decrypt_sender, gamma}` | `record_plaintext.rs`; `to_js_object` mirrors JS `toJsObject` |
-| Serialization | `RecordPlaintext::{from_string, to_bytes_le, from_bytes_le, to_bits_le, to_fields}` | same module |
-| `RecordCiphertext` decrypt / ownership | `RecordCiphertext::{decrypt, is_owner, tag, nonce, decrypt_with_record_view_key, record_view_key}` | `record_ciphertext.rs` |
+| `RecordPlaintext` members | `record_plaintext::RecordPlaintext::{owner, get_member, microcredits, nonce, commitment, tag, serial_number_string, record_view_key, decrypt_sender, gamma}` | `record_plaintext.rs`; `to_js_object` mirrors JS `toJsObject` |
+| Serialization | `record_plaintext::RecordPlaintext::{from_string, to_bytes_le, from_bytes_le, to_bits_le, to_fields}` | same module |
+| `RecordCiphertext` decrypt / ownership | `record_ciphertext::RecordCiphertext::{decrypt, is_owner, tag, nonce, decrypt_with_record_view_key, record_view_key}` | `record_ciphertext.rs`; also a module type, not a root re-export |
 
 ### Programs and transactions
 
 | JS capability | Rust entry point | Notes |
 |---|---|---|
 | `Program` source / id | `AleoProgram::{from_source, from_local_file, credits, id, address, inner, into_inner}` | `program.rs`. **The crate type is `AleoProgram`**, not `Program` — `Program` unqualified is snarkVM's type, which has none of these constructors |
-| `getFunctions` / `getMappings` / `getImports` and 10 more | `Program::{get_functions, get_function_inputs, get_mappings, get_record_members, get_struct_members, get_imports, has_function, is_equal, ...}` | Inherent methods this crate adds to snarkVM's `Program<N>` in `program_parity.rs` — so here the capitalised path *is* right. 🔴 Five methods from the full upstream manual are **not** implemented: `isArc20`, `isArc22`, `getCallGraph`, `nameToField`, `toChecksum` — see §6 |
-| `Transaction` parsing and queries | `Transaction::{from_string, from_bytes_le, to_bytes_le, id, transaction_type, transitions, execution, deployed_program, is_deploy, is_execute, is_fee, fee_amount, base_fee_amount, priority_fee_amount, find_record, contains_serial_number, contains_commitment, owned_records, records, summary}` | `transaction.rs` |
+| `getFunctions` / `getMappings` / `getImports` and 10 more | `program_parity::Program::{get_functions, get_function_inputs, get_mappings, get_record_members, get_struct_members, get_imports, has_function, is_equal, get_credits_program, ...}` | 🔴 `program_parity::Program<N>` is **this crate's newtype** wrapping snarkVM's `Program`, not an inherent `impl` on snarkVM's type (`Deref` reaches the native one). `use snarkvm::prelude::Program` gives you none of these methods. Five from the full upstream manual are **not** implemented: `isArc20`, `isArc22`, `getCallGraph`, `nameToField`, `toChecksum` — see §6 |
+| `Transaction` parsing and queries | `transaction::Transaction::{from_string, from_bytes_le, to_bytes_le, id, transaction_type, transitions, execution, deployed_program, is_deploy, is_execute, is_fee, fee_amount, base_fee_amount, priority_fee_amount, find_record, contains_serial_number, contains_commitment, owned_records, records, summary}` | `transaction.rs`; generic over the network, not a root re-export |
 | `Execution` / `ExecutionRequest` / `ExecutionResponse` | `execution.rs`, `execution_request.rs`, `execution_response.rs` | `ExecutionResponse` is a new generic container |
 | `ProvingKey` / `VerifyingKey` | Same-named modules, with bech32m `prover1…` / `verifier1…` `Display` / `FromStr` / `ToBytes` | `VerifyingKey::from_bytes_le` comes from the **`FromBytes`** trait — `use aleo_rust_sdk::snarkvm::prelude::FromBytes` |
-| `Metadata` (parameter URL catalogue) | `Metadata::{base_url, transfer_public, fee_public, bond_public, to_json_value}` | Associated functions on the type, not module functions; static URLs, nothing is downloaded |
+| `Metadata` (parameter URL catalogue) | `metadata::Metadata::{base_url, transfer_public, fee_public, bond_public, to_json_value}` | `metadata.rs`; associated functions on the type, not module functions; static URLs, nothing is downloaded |
 
 ### Hashes, integers, utilities
 
@@ -186,7 +194,7 @@ let url = options.rest_url();            // .../v2/testnet
 
 | Item | Notes |
 |---|---|
-| `PROVABLE_REST_BASE` | `https://api.explorer.provable.com/v2` (no network segment); `api.provable.com/v2` is the same service |
+| `PROVABLE_REST_BASE` | `aleo_rust_sdk::options::PROVABLE_REST_BASE` — `https://api.explorer.provable.com/v2` (no network segment); `api.provable.com/v2` is the same service. Not a root re-export |
 | v2 vs v1 | **v2 is recommended** (a superset of v1 plus indexed data); v1 is still online and `with_rest_base(".../v1")` switches without touching any other code |
 | `x-api-key` | **Optional rate-limit boost, not a requirement.** The Explorer API's free tier needs no key and is not metered; only Delegated Proving / Record Scanning differ (90 → 300 / 1000 requests per minute) |
 | `ApiAuth` | `None` / `ApiKey { value, header }` (default header `X-API-Key`; header names are case-insensitive) / `Jwt` |
@@ -233,7 +241,8 @@ Listed honestly so nobody arrives from the JS docs and finds nothing:
   chain-data and cryptography kernel, not a block explorer.
 - **Record autojoin orchestration and end-to-end USDCx bridging** are wallet/
   application responsibilities. The crate ships the off-chain primitives
-  (`circle::generate_hook_data`, `sealance::generate_exclusion_proof`, Merkle
-  tree fetching), not the bridge workflow.
+  (`circle::generate_hook_data` — a free function; `sealance::SealanceMerkleTree::
+  generate_exclusion_proof` — a method on the tree type, not a module function;
+  Merkle tree fetching), not the bridge workflow.
 - Coverage is measured over all of `src/` from lcov; the CI gate is 87%. The
   uncovered lines are paths that need a live network or real circuit synthesis.
