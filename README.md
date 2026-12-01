@@ -79,7 +79,7 @@ naming neither.
 
 ### Query testnet (no account needed)
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 
 #[tokio::main]
@@ -97,7 +97,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### Generate an account and fetch balance
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::snarkvm::prelude::TestRng;
 use aleo_rust_sdk::{AleoClient, AleoAccount};
 
@@ -130,7 +130,7 @@ async fn main() -> anyhow::Result<()> {
 
 ### Public transfer (simple string inputs)
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::snarkvm::console::program::ProgramID;
 use std::str::FromStr;
@@ -158,7 +158,7 @@ async fn main() -> anyhow::Result<()> {
 
 For private transfers, you must provide **decrypted record values** rather than raw `&str` arguments. Use `execute_and_broadcast_with_values` (v0.5.0+) to pass pre-parsed `Vec<Value>`:
 
-```rust
+```rust,no_run
 use aleo_rust_sdk::AleoClient;
 use aleo_rust_sdk::record_ciphertext::RecordCiphertext;
 use aleo_rust_sdk::snarkvm::{
@@ -199,10 +199,12 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-> These four snippets are compiled on every CI run: they are mirrored in
-> [`examples/readme_quickstart.rs`](examples/readme_quickstart.rs), which
-> `cargo build --all-targets` builds. If you change one, change both — otherwise
-> this page starts documenting code that does not compile.
+> These snippets are compiled on every CI run — not mirrored, compiled. The crate
+> pulls this file in with `#[cfg(doctest)] #[doc = include_str!("../README.md")]`
+> (see `ReadmeDoctests` in `src/lib.rs`), so `cargo test --doc` builds every
+> ```` ```rust ```` block right here. `no_run` on each block means CI checks that it
+> compiles, not that the network answers; behaviour lives in
+> `tests/live_contract.rs`, which is `#[ignore]`d because it spends fees.
 
 The CLI tool handles this automatically — see the `aleo-cli transfer --mode private` command below.
 
@@ -213,10 +215,18 @@ source chain intact and makes CLI-style code (`main() -> anyhow::Result<()>`)
 short, but it also means **there is no error enum to match on**. Decide your
 policy at your own boundary:
 
-```rust
-match client.get_block_height().await {
-    Ok(height) => println!("{height}"),
-    Err(err) => eprintln!("chain query failed: {err:#}"),
+```rust,no_run
+use aleo_rust_sdk::AleoClient;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = AleoClient::new("https://api.explorer.provable.com/v2/testnet")?;
+
+    match client.get_block_height().await {
+        Ok(height) => println!("{height}"),
+        Err(err) => eprintln!("chain query failed: {err:#}"),
+    }
+    Ok(())
 }
 ```
 
@@ -244,14 +254,34 @@ What this implies in practice:
 If your application needs structured errors, convert at the boundary once
 rather than inspecting strings throughout:
 
-```rust
+```rust,no_run
+use aleo_rust_sdk::AleoClient;
+use std::fmt;
+
 #[derive(Debug)]
 struct AppError(String);
 
-let height = client
-    .get_block_height()
-    .await
-    .map_err(|err| AppError(format!("{err:#}")))?;
+// `?` needs this: `anyhow::Error: From<E>` requires `E: std::error::Error`.
+impl fmt::Display for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AppError {}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let client = AleoClient::new("https://api.explorer.provable.com/v2/testnet")?;
+
+    // Convert once, here. Below this line you match on `AppError`, not strings.
+    let height = client
+        .get_block_height()
+        .await
+        .map_err(|err| AppError(format!("{err:#}")))?;
+    println!("{height}");
+    Ok(())
+}
 ```
 
 ## Module Map
