@@ -220,3 +220,48 @@ fn doc_guide_program_parity_methods_exist() {
     let _ = Program::<TestnetV0>::has_function;
     let _ = Program::<TestnetV0>::is_equal;
 }
+
+/// `docs/upgrading-0.12.md` promises three breaking changes, each of which is a
+/// type fact. A wrong return type there is the one kind of documentation error a
+/// user hits immediately: the guide's own example (`delete the unwrap`) stops
+/// compiling, and the guide they trusted is the reason.
+#[test]
+fn upgrading_guide_return_types_match() {
+    use aleo_rust_sdk::credits::{
+        CreditsCall, TransferKind, plan_bond_public, plan_bond_validator, plan_claim_unbond_public,
+        plan_join, plan_set_validator_state, plan_split, plan_transfer, plan_unbond_public,
+    };
+    use aleo_rust_sdk::record::{RecordManager, ScanOutcome};
+
+    // §1 — these five no longer return `Result`, so `?` and `unwrap()` are both
+    // compile errors now. Exactly the edit the guide tells readers to make.
+    let _: fn(&str, &str, u64) -> CreditsCall = plan_bond_public;
+    let _: fn(&str, u64, u8) -> CreditsCall = plan_bond_validator;
+    let _: fn(&str, u64) -> CreditsCall = plan_unbond_public;
+    let _: fn(&str) -> CreditsCall = plan_claim_unbond_public;
+    let _: fn(bool) -> CreditsCall = plan_set_validator_state;
+
+    // §1 — these three still fail on a malformed record, so the guide says to
+    // leave them alone. If any of them ever loses its `Result`, the guide's
+    // "leave those alone" becomes a `?` the reader cannot delete.
+    let _: fn(TransferKind, u64, &str, Option<&str>) -> anyhow::Result<CreditsCall> = plan_transfer;
+    let _: fn(&str, &str) -> anyhow::Result<CreditsCall> = plan_join;
+    let _: fn(u64, &str) -> anyhow::Result<CreditsCall> = plan_split;
+
+    // §2 — the truncation flag is why `ScanOutcome` exists at all.
+    let _: fn(ScanOutcome) -> Vec<aleo_rust_sdk::record::AleoRecord> = ScanOutcome::into_records;
+    let _ = RecordManager::last_scan_truncated;
+}
+
+/// The two constants `docs/upgrading-0.12.md` calls new.
+#[test]
+fn upgrading_guide_constants_exist() {
+    assert!(
+        aleo_rust_sdk::record::MAX_SCAN_PAGES > 0,
+        "the ceiling the truncation flag reports against must be positive"
+    );
+    assert!(
+        aleo_rust_sdk::network::MAX_CONCURRENT_BLOCK_REQUESTS > 0,
+        "a concurrency limit of 0 would deadlock the block-range fetcher"
+    );
+}

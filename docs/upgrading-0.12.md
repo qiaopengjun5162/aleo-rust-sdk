@@ -4,7 +4,9 @@ Three things changed in the public API. If you only use accounts, transfers,
 execution, or the REST client, **nothing below applies to you** — no code change
 is needed.
 
-Each change below shows the old shape and the exact edit.
+Each change below shows the old shape and the exact edit. Every return type
+named here is pinned by `tests/doc_guide_paths.rs`: if one of them changes again,
+that test stops compiling rather than this page going quietly stale.
 
 ## 1. Five staking planners no longer return `Result`
 
