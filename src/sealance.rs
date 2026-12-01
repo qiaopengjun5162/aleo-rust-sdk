@@ -220,8 +220,8 @@ impl SealanceMerkleTree {
     ///
     /// # Errors
     ///
-    /// Fails when `leaves` is empty, or when its length is odd — every level needs a
-    /// whole number of pairs.
+    /// Fails when `leaves` is empty, when its length is odd, or when its length
+    /// is not a power of two — a half-filled level cannot be paired up.
     pub fn build_tree<N: Network>(leaves: &[Field<N>]) -> Result<Vec<Field<N>>> {
         if leaves.is_empty() {
             return Err(anyhow::anyhow!("Leaves array cannot be empty"));
@@ -229,6 +229,16 @@ impl SealanceMerkleTree {
         if !leaves.len().is_multiple_of(2) {
             return Err(anyhow::anyhow!(
                 "Leaves array must have even number of elements"
+            ));
+        }
+        // An even count that is not a power of two (6, 10, 12, …) leaves an odd
+        // number of nodes at some level. `current_level[i + 1]` then walks off
+        // the end and panics. generate_leaves always pads to a power of two, but
+        // build_tree is public and accepts any slice, so check the shape here.
+        if !leaves.len().is_power_of_two() {
+            return Err(anyhow::anyhow!(
+                "Leaves array must have a power-of-two number of elements, got {}",
+                leaves.len()
             ));
         }
 
@@ -314,9 +324,10 @@ impl SealanceMerkleTree {
     ///
     /// # Errors
     ///
-    /// Fails when `tree` is empty, or when `leaf_index` is past the end of it. Both
-    /// used to index straight into the slice and panic; they are errors now, because a
-    /// wrong index is a caller bug that should read as one.
+    /// Fails when `tree` is empty or is not a complete binary tree, when
+    /// `leaf_index` does not name a leaf, or when `depth` exceeds 32. Every one
+    /// of these used to panic, hang, or allocate without bound; they are errors
+    /// now, because a malformed argument is a caller bug that should read as one.
     pub fn get_sibling_path<N: Network>(
         tree: &[Field<N>],
         leaf_index: usize,
@@ -331,13 +342,33 @@ impl SealanceMerkleTree {
                 "Cannot build a sibling path for an empty tree"
             ));
         }
-        if leaf_index >= tree.len() {
+        let num_leaves = tree.len().div_ceil(2);
+        // One level is walked per halving of `num_leaves`. If the node count is
+        // not `2^k * 2 - 1` with a power-of-two `k`, `num_leaves / (1 << level)`
+        // reaches 0 while `parent_offset` is still below `tree.len()`: the loop
+        // below never advances and pushes a sibling on every pass until the
+        // allocator dies. build_tree always produces this shape, but this is a
+        // public entry point that also accepts raw arrays from the node.
+        if !num_leaves.is_power_of_two() || tree.len().is_multiple_of(2) {
             return Err(anyhow::anyhow!(
-                "leaf_index {leaf_index} is out of range for a {}-element tree",
+                "tree must be a complete binary tree (power-of-two leaves, odd node count); \
+                 got {} nodes / {num_leaves} leaves",
                 tree.len()
             ));
         }
-        let num_leaves = tree.len().div_ceil(2);
+        // `leaf_index` must name a leaf, not an internal node. Indexing an
+        // internal node (including the root at `tree.len() - 1`) makes the
+        // sibling index point one past the end on the next level.
+        if leaf_index >= num_leaves {
+            return Err(anyhow::anyhow!(
+                "leaf_index {leaf_index} is out of range for a tree with {num_leaves} leaves"
+            ));
+        }
+        // The padding loop appends up to `depth + 1` elements. With no ceiling a
+        // caller passing a huge depth turns this into an unbounded allocation.
+        if depth > 32 {
+            return Err(anyhow::anyhow!("depth must be at most 32, got {depth}"));
+        }
         let mut sibling_path: Vec<Field<N>> = Vec::with_capacity(depth as usize + 1);
         let mut index = leaf_index;
         let mut parent_offset = num_leaves;
@@ -355,9 +386,17 @@ impl SealanceMerkleTree {
             };
             sibling_path.push(tree[sibling_index]);
 
-            // Calculate the next parent level
-            index = parent_offset + leaf_index / (1 << level);
-            parent_offset += num_leaves / (1 << level);
+            // Calculate the next parent level. A zero step means the tree shape
+            // check above was wrong; bail instead of spinning forever.
+            let shift = 1usize.checked_shl(level).unwrap_or(usize::MAX);
+            let step = num_leaves / shift;
+            if step == 0 {
+                return Err(anyhow::anyhow!(
+                    "tree shape is inconsistent: parent offset stopped advancing at level {level}"
+                ));
+            }
+            index = parent_offset + leaf_index / shift;
+            parent_offset += step;
             level += 1;
         }
 
@@ -774,6 +813,22 @@ mod tests {
         );
     }
 
+    /// Six leaves pair down to three, and the next level has no partner for
+    /// the third node. The old loop indexed `current_level[i + 1]` off the end
+    /// and panicked; an even-but-non-power-of-two slice is a caller bug that
+    /// must come back as an error.
+    #[test]
+    fn test_build_tree_rejects_even_non_power_of_two_input() {
+        for count in [6usize, 10, 12, 14, 20] {
+            let leaves = vec![Field::<N>::one(); count];
+            let err = SealanceMerkleTree::build_tree::<N>(&leaves).unwrap_err();
+            assert!(
+                format!("{err}").contains("power-of-two"),
+                "count {count} must be rejected as non-power-of-two, got: {err}"
+            );
+        }
+    }
+
     /// A caller that hands an unbuilt tree to the lookup helpers used to get a
     /// panic from inside the Merkle code: `get_leaf_indices` underflowed
     /// `num_leaves - 1` on an empty slice, and `get_sibling_path` indexed
@@ -809,6 +864,56 @@ mod tests {
         assert!(
             format!("{err}").contains("out of range"),
             "expected an out-of-range error, got: {err}"
+        );
+    }
+
+    /// A five-node tree reports three leaves (`5.div_ceil(2) == 3`), which is
+    /// not a power of two. The old walk then hit `num_leaves / (2^level) == 0`
+    /// while `parent_offset` was still below `tree.len()`, so it pushed a
+    /// sibling on every pass without advancing — an unbounded allocation that
+    /// never returned. It now has to be a shape error.
+    #[test]
+    fn test_sibling_path_rejects_a_non_complete_tree() {
+        let malformed = vec![Field::<N>::one(); 5];
+        let err = SealanceMerkleTree::get_sibling_path::<N>(&malformed, 0, 15).unwrap_err();
+        assert!(
+            format!("{err}").contains("complete binary tree"),
+            "expected a shape error, got: {err}"
+        );
+
+        // An even node count is equally invalid: a complete tree always has
+        // `2 * leaves - 1` (odd) nodes.
+        let even = vec![Field::<N>::one(); 4];
+        let err = SealanceMerkleTree::get_sibling_path::<N>(&even, 0, 15).unwrap_err();
+        assert!(
+            format!("{err}").contains("complete binary tree"),
+            "expected a shape error, got: {err}"
+        );
+    }
+
+    /// Only a leaf may be proven. Pointing at an internal node (including the
+    /// root) used to read one past the end of the level on the next step.
+    #[test]
+    fn test_sibling_path_rejects_an_internal_node_index() {
+        let tree =
+            SealanceMerkleTree::build_tree::<N>(&[Field::<N>::one(), Field::<N>::zero()]).unwrap();
+        assert_eq!(tree.len(), 3);
+        // Index 2 is the root, not one of the two leaves.
+        let err = SealanceMerkleTree::get_sibling_path::<N>(&tree, 2, 15).unwrap_err();
+        assert!(
+            format!("{err}").contains("out of range"),
+            "expected an out-of-range error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn test_sibling_path_rejects_an_excessive_depth() {
+        let tree =
+            SealanceMerkleTree::build_tree::<N>(&[Field::<N>::one(), Field::<N>::zero()]).unwrap();
+        let err = SealanceMerkleTree::get_sibling_path::<N>(&tree, 0, 33).unwrap_err();
+        assert!(
+            format!("{err}").contains("at most 32"),
+            "expected a depth error, got: {err}"
         );
     }
 
