@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 ---
+## [0.12.11](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.10...aleo-rust-sdk-v0.12.11) (2026-12-02)
+
+
+### Bug Fixes
+
+* **examples:** the import guard now sees the form it was written to stop ([#146](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/146)) ([e862c87](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/e862c87ae51cdbe77022e508731dfa449d402f72))
+* **hosted:** one JSON-body parser, and it quotes the body ([#144](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/144)) ([cc588fd](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/cc588fddf27152667b00cdfe650e54a477f424d7))
+* **network:** a failed read names its cause instead of looking empty ([#142](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/142)) ([ac862dc](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/ac862dcc5f1680f628d6029f571c024a99ed8a8d))
+* **network:** one JSON-RPC implementation, and it looks at the status code ([#140](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/140)) ([8f5df04](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/8f5df04c02927c6e6de3971bf92f80ae45831f64))
+* **sealance:** reject malformed tree shapes instead of panicking or hanging ([#148](https://github.com/qiaopengjun5162/aleo-rust-sdk/issues/148)) ([da4d41b](https://github.com/qiaopengjun5162/aleo-rust-sdk/commit/da4d41b74d874e1e12e66a92f4efe36c903e7e7a))
+
 ## [0.12.10](https://github.com/qiaopengjun5162/aleo-rust-sdk/compare/aleo-rust-sdk-v0.12.9...aleo-rust-sdk-v0.12.10) (2026-11-30)
 
 
