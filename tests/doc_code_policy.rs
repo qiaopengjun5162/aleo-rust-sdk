@@ -17,10 +17,16 @@
 //!    placeholder like `"APrivateKey1..."` turns a doc typo into a red build.
 //! 3. Someone rewrites a block as ```text or indents it — coverage drops to zero
 //!    without any test changing state.
+//! 4. Someone marks a block `ignore` — rustdoc then does not compile it at all,
+//!    which also drops coverage while every other check stays green.
 //!
 //! None of these can be caught by compiling the crate, because the failure is in
 //! a Markdown file. So this test reads the files.
 
+mod common;
+
+use common::{rust_blocks, rust_code_lines};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// Every Markdown page whose code blocks are compiled by `cargo test --doc`.
@@ -38,40 +44,6 @@ fn repo_root() -> PathBuf {
 fn read(rel: &str) -> String {
     let path = repo_root().join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {rel}: {e}"))
-}
-
-/// Every `rust` block in the file, as `(is_compile_only, line_number)`.
-///
-/// Follows CommonMark's two rules, both of which matter here:
-///
-/// * a fence may be indented up to three spaces and is still a doctest, so a
-///   block nested under a list item is checked like any other;
-/// * a **closing** fence carries no info string. Without that rule a ```rust
-///   line quoted *inside* a ```text block reads as a new opener and desyncs
-///   everything after it.
-fn rust_blocks(markdown: &str) -> Vec<(bool, usize)> {
-    let mut blocks = Vec::new();
-    let mut open = false;
-    for (index, line) in markdown.lines().enumerate() {
-        let Some(info) = line.trim_start().strip_prefix("```") else {
-            continue;
-        };
-        let info = info.trim();
-        if open {
-            if info.is_empty() {
-                open = false;
-            }
-            continue;
-        }
-        open = true;
-        let mut parts = info.split(',');
-        if parts.next().unwrap_or("").trim() != "rust" {
-            continue;
-        }
-        let compile_only = parts.any(|attr| matches!(attr.trim(), "no_run" | "ignore"));
-        blocks.push((compile_only, index + 1));
-    }
-    blocks
 }
 
 fn assert_page_is_wired_into_doctests(lib_rs: &str, page: &str) {
@@ -105,12 +77,41 @@ fn assert_every_block_is_compile_only(page: &str, markdown: &str) {
     }
 }
 
+/// The pages `src/lib.rs` actually pulls into doctests. A one-way check ("every
+/// listed page is wired") lets someone silently shrink this test's scope by
+/// deleting both an entry here and its `include_str!` item in lib.rs — the
+/// page's snippets go back to being plain Markdown and nothing goes red.
+fn doctest_pages_in_lib(lib_rs: &str) -> BTreeSet<String> {
+    const MARKER: &str = "include_str!(\"../";
+    let mut pages = BTreeSet::new();
+    let mut rest = lib_rs;
+    while let Some(offset) = rest.find(MARKER) {
+        let after = &rest[offset + MARKER.len()..];
+        if let Some(end) = after.find("\")") {
+            pages.insert(after[..end].to_string());
+        }
+        rest = after;
+    }
+    pages
+}
+
 #[test]
 fn every_page_with_snippets_is_compiled_as_a_doctest() {
     let lib_rs = read("src/lib.rs");
     for page in DOC_PAGES {
         assert_page_is_wired_into_doctests(&lib_rs, page);
     }
+    // The reverse direction is the one that used to be missing: no entry in
+    // this list may be dropped just because its lib.rs item was dropped too.
+    let wired = doctest_pages_in_lib(&lib_rs);
+    let listed: BTreeSet<String> = DOC_PAGES.iter().map(|p| p.to_string()).collect();
+    assert_eq!(
+        wired, listed,
+        "src/lib.rs doctest pages and DOC_PAGES must be the same set. \
+         lib.rs has {wired:?}; DOC_PAGES has {listed:?}. A page compiled as a \
+         doctest but absent here has no policy guard, and a page present here \
+         but not compiled has no coverage."
+    );
 }
 
 #[test]
@@ -184,11 +185,64 @@ let c = 3;
     let blocks = rust_blocks(markdown);
     assert_eq!(
         blocks,
-        vec![(true, 1), (false, 5), (true, 9), (true, 22)],
+        vec![(true, 1), (false, 5), (true, 9), (false, 22)],
         "expected the four rust fences and neither the bash block nor the \
-         ```rust line inside the text block"
+         ```rust line inside the text block. The `ignore` block is `false`: \
+         rustdoc does not compile it, so it is not compile-only."
     );
 
     // A file with no rust blocks is the failure mode case 3 exists for.
     assert!(rust_blocks("just prose\n").is_empty());
+}
+
+/// CommonMark allows fences of three or more backticks **or** tildes. The first
+/// parser only stripped three backticks: a four-backtick closer left `open`
+/// stuck forever, so every later block — including a bare ```rust — was
+/// skipped. rustdoc would still compile and run those blocks.
+#[test]
+fn the_fence_parser_handles_longer_and_tilde_fences() {
+    let markdown = "\
+````rust
+let a = 1;
+````
+
+~~~rust,no_run
+let b = 2;
+~~~
+
+  ~~~~rust,no_run
+  let c = 3;
+  ~~~~
+
+````text
+```rust
+this line is inside a longer fence, not a new opener
+````
+
+```rust
+let d = 4;
+```
+";
+    let blocks = rust_blocks(markdown);
+    assert_eq!(
+        blocks,
+        vec![(false, 1), (true, 5), (true, 9), (false, 18)],
+        "four-backtick, tilde, and indented longer fences must all be parsed, \
+         the ```rust line inside the text fence must be ignored, and the final \
+         bare ```rust must still be seen (the old parser desynced here)"
+    );
+}
+
+/// A longer closing fence closes a shorter opener (CommonMark), but a shorter
+/// one does not. Pinned so the width comparison cannot be dropped.
+#[test]
+fn a_closer_must_use_the_same_marker_and_not_be_shorter() {
+    let closed = "```rust,no_run\nlet a = 1;\n````\n";
+    assert_eq!(rust_blocks(closed), vec![(true, 1)]);
+
+    let still_open = "````rust,no_run\nlet a = 1;\n```\nlet b = 2;\n";
+    // The three-backtick line is content, not a closer; the fence runs to EOF.
+    let blocks = rust_blocks(still_open);
+    assert_eq!(blocks, vec![(true, 1)]);
+    assert_eq!(rust_code_lines(still_open).len(), 3);
 }
